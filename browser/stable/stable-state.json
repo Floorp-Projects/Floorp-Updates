@@ -1,71 +1,71 @@
 {
   "schema_version": 1,
   "status": "verified",
-  "manifest_set_id": "sha256:fe01b7be5a6ec9fb3966e6fa72bd60f91b4ffb4816d7a4afb8b69cc51bb90d8d",
-  "version": "159.0.1",
-  "app_version2": "12.21.1",
-  "floorp_head_sha": "984509d2053be7bae9027133bda7259cd706b208",
-  "floorp_run_id": 41736555270,
+  "manifest_set_id": "sha256:2b4194ea26dbe6a262dc38b0bda87c8e2c4c5321264c144f92d7f43e1dc3314b",
+  "version": "160.0.1",
+  "app_version2": "12.21.2",
+  "floorp_head_sha": "9e6b24e5fd561250ab04a011b70ee0b1280b1adc",
+  "floorp_run_id": 43359316284,
   "targets": {
     "browser/stable/WINNT/x86_64/update.xml": {
       "platform": "WINNT",
       "arch": "x86_64",
       "metadata_arch": "x86_64",
-      "buildid": "20261103153232",
-      "buildid2": "01a1a3ad-f9d7-76d9-9386-f7f2e5e2494e",
-      "url": "https://github.com/Floorp-Projects/Floorp/releases/download/v12.21.1/floorp-windows-x86_64-full.mar",
+      "buildid": "20261112140843",
+      "buildid2": "01a1d2f8-2bda-7488-8afa-7262f07163bb",
+      "url": "https://github.com/Floorp-Projects/Floorp/releases/download/v12.21.2/floorp-windows-x86_64-full.mar",
       "name": "floorp-windows-x86_64-full.mar",
-      "size": 124892711,
-      "sha512": "65c125639cb689fe09f37a9038aa952065678c5bb9104c28f2b76ea1d11b7ebacef3e6839fe7872665b9ee338665c7a733b25348324eeda48906433bbf366dce",
-      "metadata_sha256": "sha256:835733300c76055fd7a804eef0f3daeb84e6a5dd29ef337f554e9702557e2642"
+      "size": 126067863,
+      "sha512": "298ca6e5f53395da16ea5757826f4afc9cfb3d81c7ff7c0be52deacd238988c6a6ef9edb41521a7cc15f19cd3e2b52caebae93efbc2a7f38c101706bf377c308",
+      "metadata_sha256": "sha256:4a641ddebe8749ef44842d46831cb0a38aae186beba864a4b43ef6a7f9e6dcbe"
     },
     "browser/stable/Linux/x86_64/update.xml": {
       "platform": "Linux",
       "arch": "x86_64",
       "metadata_arch": "x86_64",
-      "buildid": "20261103153232",
-      "buildid2": "01a1a3ae-1dfb-7284-b9b5-a3d7be03c993",
-      "url": "https://github.com/Floorp-Projects/Floorp/releases/download/v12.21.1/floorp-linux-x86_64-full.mar",
+      "buildid": "20261112140843",
+      "buildid2": "01a1d2f7-0242-7689-aef9-46c588a99717",
+      "url": "https://github.com/Floorp-Projects/Floorp/releases/download/v12.21.2/floorp-linux-x86_64-full.mar",
       "name": "floorp-linux-x86_64-full.mar",
-      "size": 108477308,
-      "sha512": "7b0850024c3f3920232df0c6156c7a67f7391e90807dc37b372e73c8d8918cc9aa2160f35777a16be508544090d00d8d0c328c47ea9f11d2ae87d943a2e73f5b",
-      "metadata_sha256": "sha256:c8347b589d02894b6ee40154d6f4e7e834dd779f8da47c3deb13b5a1bdc1ceb7"
+      "size": 109696532,
+      "sha512": "885c7a8267afaad1aa401d085a3e2ff635de251e9b1db3d75a7e5ce31cc77006bd6de6fb859a9407df1924fef994b2e31d8aa560593496e49b67d301d448fe5d",
+      "metadata_sha256": "sha256:d25487835e7c1dc082f26ea5d4337bf642eb0baa7f35522998d8a5dca8458006"
     },
     "browser/stable/Linux/aarch64/update.xml": {
       "platform": "Linux",
       "arch": "aarch64",
       "metadata_arch": "aarch64",
-      "buildid": "20261103153232",
-      "buildid2": "01a1a3ae-2816-76e9-bbe4-1d02c07597b1",
-      "url": "https://github.com/Floorp-Projects/Floorp/releases/download/v12.21.1/floorp-linux-aarch64-full.mar",
+      "buildid": "20261112140843",
+      "buildid2": "01a1d2f7-a8b4-77e8-925d-67c06bc4b8c5",
+      "url": "https://github.com/Floorp-Projects/Floorp/releases/download/v12.21.2/floorp-linux-aarch64-full.mar",
       "name": "floorp-linux-aarch64-full.mar",
-      "size": 97668524,
-      "sha512": "1a311b8e0e4fa3f9e4a6bf802372a077871db89a7567ef978d764b41373debab7bf4b4051f41fcb74cbda73193e793ac7afadf5d1aa70f1e2694e53d7e9f3bb7",
-      "metadata_sha256": "sha256:70bb7bf05b786937ad0204e6f0828fb208835c65d13cc09aa954119dad29caeb"
+      "size": 98804000,
+      "sha512": "018e6aefca17910ef5e90bf260a0ce39f57d47bef8b508522d8c9fffaddb69ec581d81521c9529165ef233b161df1b5c45635c1ede71937cf55af69d35fda5dd",
+      "metadata_sha256": "sha256:0209a7de619538349c23af5ebc4ef00aea6913c135b33c6deefbe14908463f32"
     },
     "browser/stable/Darwin/x86_64/update.xml": {
       "platform": "Darwin",
       "arch": "x86_64",
       "metadata_arch": "universal",
-      "buildid": "20261103153232",
-      "buildid2": "01a1a3ae-474b-778e-b50f-6234b3e6d35a",
-      "url": "https://github.com/Floorp-Projects/Floorp/releases/download/v12.21.1/floorp-mac-universal-full.mar",
+      "buildid": "20261112140843",
+      "buildid2": "01a1d2f7-b673-7168-80f0-9e6a3b9278aa",
+      "url": "https://github.com/Floorp-Projects/Floorp/releases/download/v12.21.2/floorp-mac-universal-full.mar",
       "name": "floorp-mac-universal-full.mar",
-      "size": 167076956,
-      "sha512": "2b43e9989568424dda8de5b783d7aa82b98e31180a68127016de28ca977217e7c1502a3e2bbeb0e7a74e828d41f0c40267b23de7ecbcf85d8e67cc332c79bf6c",
-      "metadata_sha256": "sha256:690aed8fdbf53536b6e6b7b37570f21def42ae9cc25244050817f14c119b0199"
+      "size": 168344912,
+      "sha512": "44ed466d95c94df699670998c690999f1bce2265993539d8bea5b91850f245e4299c906eec9fb33650f2701706fa20dde41049218a28cd370af3b43b2bbf3070",
+      "metadata_sha256": "sha256:57a2e19ac5163aa3f3eda9a9a942a1b566032054fe3bc171488dfd43ca63ac13"
     },
     "browser/stable/Darwin/aarch64/update.xml": {
       "platform": "Darwin",
       "arch": "aarch64",
       "metadata_arch": "universal",
-      "buildid": "20261103153232",
-      "buildid2": "01a1a3ae-474b-778e-b50f-6234b3e6d35a",
-      "url": "https://github.com/Floorp-Projects/Floorp/releases/download/v12.21.1/floorp-mac-universal-full.mar",
+      "buildid": "20261112140843",
+      "buildid2": "01a1d2f7-b673-7168-80f0-9e6a3b9278aa",
+      "url": "https://github.com/Floorp-Projects/Floorp/releases/download/v12.21.2/floorp-mac-universal-full.mar",
       "name": "floorp-mac-universal-full.mar",
-      "size": 167076956,
-      "sha512": "2b43e9989568424dda8de5b783d7aa82b98e31180a68127016de28ca977217e7c1502a3e2bbeb0e7a74e828d41f0c40267b23de7ecbcf85d8e67cc332c79bf6c",
-      "metadata_sha256": "sha256:690aed8fdbf53536b6e6b7b37570f21def42ae9cc25244050817f14c119b0199"
+      "size": 168344912,
+      "sha512": "44ed466d95c94df699670998c690999f1bce2265993539d8bea5b91850f245e4299c906eec9fb33650f2701706fa20dde41049218a28cd370af3b43b2bbf3070",
+      "metadata_sha256": "sha256:57a2e19ac5163aa3f3eda9a9a942a1b566032054fe3bc171488dfd43ca63ac13"
     }
   }
 }
