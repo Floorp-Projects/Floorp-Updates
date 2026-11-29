@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <updates>
-    <update type="minor" displayVersion="160.0.1@12.21.2" appVersion="160.0.1" platformVersion="160.0.1" buildID="20261112140843" appVersion2="12.21.2" buildID2="01a1d2f7-b673-7168-80f0-9e6a3b9278aa" detailsURL="https://blog.floorp.app/categories/release/">
-        <patch type="complete" URL="https://github.com/Floorp-Projects/Floorp/releases/download/v12.21.2/floorp-mac-universal-full.mar" hashFunction="sha512" hashValue="44ed466d95c94df699670998c690999f1bce2265993539d8bea5b91850f245e4299c906eec9fb33650f2701706fa20dde41049218a28cd370af3b43b2bbf3070" size="168344912"/>
+    <update type="minor" displayVersion="161.0@12.21.3" appVersion="161.0" platformVersion="161.0" buildID="20261124142337" appVersion2="12.21.3" buildID2="01a2253a-e1a7-744f-b616-8c6d0108d32a" detailsURL="https://blog.floorp.app/categories/release/">
+        <patch type="complete" URL="https://github.com/Floorp-Projects/Floorp/releases/download/v12.21.3/floorp-mac-universal-full.mar" hashFunction="sha512" hashValue="9497c28a823ac3b2270e68ac732ee062de2aced4bf3fe69b22658132abd29dd878e9a5144ea2f1f0b688ccd82b763fa625992cca9bae8ca2c2f8c96dc3fa961b" size="173479952"/>
     </update>
 </updates>
