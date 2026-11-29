@@ -47,12 +47,16 @@ function validatePrefCondition(value: unknown, path: string): void {
   if (typeof value.name !== "string" || !value.name) {
     throw new Error(`${path}.name is required`);
   }
-  if (!["bool", "int", "string"].includes(String(value.type))) {
+  if (
+    typeof value.type !== "string" ||
+    !["bool", "int", "string"].includes(value.type)
+  ) {
     throw new Error(`${path}.type is invalid`);
   }
   if (
+    typeof value.op !== "string" ||
     !["eq", "ne", "in", "contains", "gt", "gte", "lt", "lte"].includes(
-      String(value.op),
+      value.op,
     )
   ) throw new Error(`${path}.op is invalid`);
   if (!("value" in value)) throw new Error(`${path}.value is required`);
@@ -160,7 +164,8 @@ export function validateNotificationFeed(value: unknown): void {
       (notification.revision as number) < 1
     ) throw new Error(`${path}.revision must be a positive integer`);
     if (
-      !["info", "warning", "critical"].includes(String(notification.priority))
+      typeof notification.priority !== "string" ||
+      !["info", "warning", "critical"].includes(notification.priority)
     ) throw new Error(`${path}.priority is invalid`);
     if (
       !optionalString(notification.startAt) ||
@@ -170,6 +175,11 @@ export function validateNotificationFeed(value: unknown): void {
       !optionalString(notification.endAt) ||
       (notification.endAt && !validDate(notification.endAt))
     ) throw new Error(`${path}.endAt is invalid`);
+    if (
+      typeof notification.startAt === "string" &&
+      typeof notification.endAt === "string" &&
+      new Date(notification.startAt) >= new Date(notification.endAt)
+    ) throw new Error(`${path} endAt must be after startAt`);
     if (notification.targeting !== undefined) {
       validateTargeting(notification.targeting, `${path}.targeting`);
     }

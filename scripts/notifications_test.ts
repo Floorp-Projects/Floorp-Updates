@@ -5,12 +5,6 @@ function assert(
   if (!condition) throw new Error(message);
 }
 
-function assertEquals<T>(actual: T, expected: T): void {
-  if (actual !== expected) {
-    throw new Error(`expected ${String(expected)}, got ${String(actual)}`);
-  }
-}
-
 function assertThrows(
   fn: () => unknown,
   errorType: typeof Error,
@@ -29,36 +23,67 @@ function assertThrows(
 
 import { validateNotificationFeed } from "./notifications-common.ts";
 
-function productionPayload(): {
-  notifications: Array<
-    {
-      content: Record<
-        string,
-        { buttons: Array<{ action: { url: string } }> }
-      >;
-    }
-  >;
-} {
-  return JSON.parse(
-    Deno.readTextFileSync("notifications/v1/notifications.json"),
-  );
+interface FixtureButton {
+  action: { url: string };
+}
+
+function feedFixture() {
+  return {
+    schemaVersion: 1,
+    generatedAt: "2026-11-29T00:00:00.000Z",
+    notifications: [
+      {
+        id: "fixture-notification",
+        revision: 1,
+        priority: "warning",
+        startAt: "2026-12-01T00:00:00.000Z",
+        endAt: "2026-12-15T00:00:00.000Z",
+        frequency: { once: true, maxImpressions: 1 },
+        content: {
+          "en-US": {
+            message: "Fixture notification message for validation tests.",
+            buttons: [
+              {
+                id: "open-design-settings",
+                label: "Open settings",
+                action: { type: "openUrl", url: "about:hub#/features/design" },
+              },
+            ],
+          },
+        },
+      },
+    ],
+  } as unknown as {
+    notifications: Array<
+      {
+        startAt?: string;
+        endAt?: string;
+        content: Record<string, { buttons: FixtureButton[] }>;
+      }
+    >;
+  };
 }
 
 Deno.test("production notification feed validates", () => {
-  const payload = productionPayload();
+  const payload = JSON.parse(
+    Deno.readTextFileSync("notifications/v1/notifications.json"),
+  );
   validateNotificationFeed(payload);
-  assertEquals(payload.notifications.length, 1);
+});
+
+Deno.test("fixture feed validates", () => {
+  validateNotificationFeed(feedFixture());
 });
 
 Deno.test("unsafe action URLs are rejected", () => {
-  const payload = productionPayload();
+  const payload = feedFixture();
   payload.notifications[0].content["en-US"].buttons[0].action.url =
     "javascript:alert(1)";
   assertThrows(() => validateNotificationFeed(payload), Error, "action.url");
 });
 
 Deno.test("external https action URLs are rejected", () => {
-  const payload = productionPayload();
+  const payload = feedFixture();
   payload.notifications[0].content["en-US"].buttons[0].action.url =
     "https://evil.example.com/phish";
   assertThrows(() => validateNotificationFeed(payload), Error, "action.url");
@@ -66,7 +91,7 @@ Deno.test("external https action URLs are rejected", () => {
 
 Deno.test("floorp.app lookalike hosts are rejected", () => {
   for (const host of ["floorp.app.evil.com", "evil-floorp.app"]) {
-    const payload = productionPayload();
+    const payload = feedFixture();
     payload.notifications[0].content["en-US"].buttons[0].action.url =
       `https://${host}/phish`;
     assertThrows(
@@ -86,29 +111,46 @@ Deno.test("floorp.app and internal about URLs are accepted", () => {
       "https://blog.floorp.app/posts/nova",
     ]
   ) {
-    const payload = productionPayload();
+    const payload = feedFixture();
     payload.notifications[0].content["en-US"].buttons[0].action.url = url;
     validateNotificationFeed(payload);
   }
-  const payload = productionPayload();
+  const payload = feedFixture();
   payload.notifications[0].content["en-US"].buttons[0].action.url =
     "http://floorp.app/";
   assertThrows(() => validateNotificationFeed(payload), Error, "action.url");
 });
 
-Deno.test("notifications matching the production shape stay well formed", () => {
-  const payload = productionPayload();
-  validateNotificationFeed(payload);
-  const notification = payload.notifications[0] as unknown as {
-    id: string;
-    revision: number;
-    frequency?: { once?: boolean; maxImpressions?: number };
-  };
-  assert(notification.id.length > 0, "id present");
-  assert(notification.revision >= 1, "positive revision");
+Deno.test("impossible notification windows are rejected", () => {
+  const payload = feedFixture();
+  payload.notifications[0].startAt = "2026-12-10T00:00:00.000Z";
+  payload.notifications[0].endAt = "2026-12-01T00:00:00.000Z";
+  assertThrows(
+    () => validateNotificationFeed(payload),
+    Error,
+    "endAt must be after startAt",
+  );
+  const equal = feedFixture();
+  equal.notifications[0].startAt = "2026-12-10T00:00:00.000Z";
+  equal.notifications[0].endAt = "2026-12-10T00:00:00.000Z";
+  assertThrows(
+    () => validateNotificationFeed(equal),
+    Error,
+    "endAt must be after startAt",
+  );
+});
+
+Deno.test("empty feed is valid", () => {
+  validateNotificationFeed({
+    schemaVersion: 1,
+    generatedAt: "2026-11-29T00:00:00.000Z",
+    notifications: [],
+  });
+  const production = JSON.parse(
+    Deno.readTextFileSync("notifications/v1/notifications.json"),
+  ) as { notifications: unknown[] };
   assert(
-    notification.frequency?.maxImpressions === undefined ||
-      notification.frequency.maxImpressions >= 1,
-    "maxImpressions is positive when set",
+    Array.isArray(production.notifications),
+    "production feed keeps a notifications array",
   );
 });
