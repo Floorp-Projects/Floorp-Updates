@@ -1,0 +1,28 @@
+name: Verify remote notifications
+
+on:
+  pull_request:
+    paths:
+      - notifications/**
+      - scripts/notifications-*.ts
+      - .github/workflows/verify-notifications.yml
+  push:
+    branches: [main]
+    paths:
+      - notifications/**
+      - scripts/notifications-*.ts
+      - .github/workflows/verify-notifications.yml
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: denoland/setup-deno@v2
+        with:
+          deno-version: v2.x
+      - run: deno run --allow-read scripts/verify-notifications.ts
+      - run: deno test --allow-read scripts/notifications_test.ts

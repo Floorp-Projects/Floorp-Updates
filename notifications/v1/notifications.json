@@ -1,0 +1,49 @@
+{
+  "schemaVersion": 1,
+  "generatedAt": "2026-11-29T00:00:00.000Z",
+  "notifications": [
+    {
+      "id": "nova-lepton-family-deprecation-2026-12",
+      "revision": 1,
+      "priority": "warning",
+      "startAt": "2026-12-01T00:00:00.000Z",
+      "endAt": "2026-12-15T00:00:00.000Z",
+      "targeting": {
+        "protonCustomThemes": true
+      },
+      "frequency": {
+        "once": true,
+        "maxImpressions": 1
+      },
+      "fallbackLocale": "en-US",
+      "content": {
+        "en-US": {
+          "message": "Your current browser design or custom theme is deprecated and may stop rendering correctly in the next release. Please switch to the recommended design.",
+          "buttons": [
+            {
+              "id": "open-design-settings",
+              "label": "Open settings",
+              "action": {
+                "type": "openUrl",
+                "url": "about:hub#/features/design"
+              }
+            }
+          ]
+        },
+        "ja-JP": {
+          "message": "現在のブラウザーデザインは非推奨になりました。今後のバージョンで正常に表示されなくなる可能性があります。",
+          "buttons": [
+            {
+              "id": "open-design-settings",
+              "label": "設定を開く",
+              "action": {
+                "type": "openUrl",
+                "url": "about:hub#/features/design"
+              }
+            }
+          ]
+        }
+      }
+    }
+  ]
+}
