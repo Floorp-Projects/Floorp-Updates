@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "generatedAt": "2026-11-29T00:00:00.000Z",
+  "generatedAt": "2026-11-30T00:00:00.000Z",
   "notifications": [
     {
       "id": "nova-lepton-family-deprecation-2026-12",
@@ -18,7 +18,7 @@
       "fallbackLocale": "en-US",
       "content": {
         "en-US": {
-          "message": "Your current browser design or custom theme is deprecated and may stop rendering correctly in the next release. Please switch to the recommended design.",
+          "message": "Your current design or custom theme is deprecated. Existing themes may become unstable or stop rendering correctly when Floorp transitions to the Nova UI in the next release. We recommend switching to the Proton design.",
           "buttons": [
             {
               "id": "open-design-settings",
@@ -31,7 +31,7 @@
           ]
         },
         "ja-JP": {
-          "message": "現在のブラウザーデザインは非推奨になりました。今後のバージョンで正常に表示されなくなる可能性があります。",
+          "message": "現在のデザインまたはカスタムテーマは非推奨になりました。次のリリースの Nova UI 移行に伴い、不安定になったり正常に表示されなくなる可能性があります。Proton デザインへの切り替えをおすすめします。",
           "buttons": [
             {
               "id": "open-design-settings",
