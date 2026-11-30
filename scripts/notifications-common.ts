@@ -7,7 +7,9 @@ function optionalString(value: unknown): value is string | undefined {
 }
 
 function validDate(value: string): boolean {
-  return !Number.isNaN(new Date(value).getTime());
+  const isoWithOffset =
+    /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:?\d{2})$/;
+  return isoWithOffset.test(value) && Number.isFinite(Date.parse(value));
 }
 
 function validActionUrl(value: string): boolean {
@@ -30,10 +32,9 @@ function validActionUrl(value: string): boolean {
 function validateStringArray(
   value: unknown,
   path: string,
-  allowEmpty = false,
 ): void {
-  if (!Array.isArray(value) || (!allowEmpty && value.length === 0)) {
-    throw new Error(`${path} must be a non-empty string array`);
+  if (!Array.isArray(value)) {
+    throw new Error(`${path} must be an array of non-empty strings`);
   }
   for (const [index, item] of value.entries()) {
     if (typeof item !== "string" || item.length === 0) {
@@ -59,7 +60,27 @@ function validatePrefCondition(value: unknown, path: string): void {
       value.op,
     )
   ) throw new Error(`${path}.op is invalid`);
-  if (!("value" in value)) throw new Error(`${path}.value is required`);
+  const matchesDeclaredType = (item: unknown): boolean => {
+    switch (value.type) {
+      case "bool":
+        return typeof item === "boolean";
+      case "int":
+        return typeof item === "number" && Number.isInteger(item);
+      case "string":
+        return typeof item === "string";
+    }
+    return false;
+  };
+  const operand = value.value;
+  if (
+    value.op === "in"
+      ? !Array.isArray(operand) || !operand.every(matchesDeclaredType)
+      : !matchesDeclaredType(operand)
+  ) throw new Error(`${path}.value must match the declared type and operator`);
+  if (
+    (["gt", "gte", "lt", "lte"].includes(value.op) && value.type !== "int") ||
+    (value.op === "contains" && value.type !== "string")
+  ) throw new Error(`${path}.op is incompatible with the declared type`);
 }
 
 function validateTargeting(value: unknown, path: string): void {
@@ -93,7 +114,9 @@ function validateTargeting(value: unknown, path: string): void {
 }
 
 function validateContent(value: unknown, path: string): void {
-  if (!isRecord(value)) throw new Error(`${path} must be an object`);
+  if (!isRecord(value) || Object.keys(value).length === 0) {
+    throw new Error(`${path} must have at least one locale`);
+  }
   for (const [locale, localized] of Object.entries(value)) {
     if (!isRecord(localized)) {
       throw new Error(`${path}.${locale} must be an object`);
@@ -169,11 +192,11 @@ export function validateNotificationFeed(value: unknown): void {
     ) throw new Error(`${path}.priority is invalid`);
     if (
       !optionalString(notification.startAt) ||
-      (notification.startAt && !validDate(notification.startAt))
+      (notification.startAt !== undefined && !validDate(notification.startAt))
     ) throw new Error(`${path}.startAt is invalid`);
     if (
       !optionalString(notification.endAt) ||
-      (notification.endAt && !validDate(notification.endAt))
+      (notification.endAt !== undefined && !validDate(notification.endAt))
     ) throw new Error(`${path}.endAt is invalid`);
     if (
       typeof notification.startAt === "string" &&
@@ -195,10 +218,11 @@ export function validateNotificationFeed(value: unknown): void {
         const numberValue = notification.frequency[key];
         if (
           numberValue !== undefined &&
-          (typeof numberValue !== "number" || numberValue < 0)
+          (typeof numberValue !== "number" || !Number.isFinite(numberValue) ||
+            numberValue < 0)
         ) {
           throw new Error(
-            `${path}.frequency.${key} must be a non-negative number`,
+            `${path}.frequency.${key} must be a finite non-negative number`,
           );
         }
       }

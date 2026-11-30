@@ -23,7 +23,9 @@ requests and pushes to `main`.
 - `schemaVersion` is `1`; notification IDs are unique and stable.
 - Increase `revision` when a user who already saw a notification should see a
   materially changed version again.
-- `startAt` is inclusive and `endAt` is exclusive.
+- Use ISO 8601 timestamps with `Z` or an explicit offset for `generatedAt`,
+  `startAt`, and `endAt`. `startAt` is inclusive and `endAt` is exclusive.
+- The feed must be 256 KiB or smaller.
 - `targeting.designInterfaces` matches Floorp's configured interface design
   (`lepton`, `photon`, `protonfix`, `proton`, or `fluerial`).
 - `targeting.protonCustomThemes` also matches local userChrome installations

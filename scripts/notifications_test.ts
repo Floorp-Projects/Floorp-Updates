@@ -23,10 +23,6 @@ function assertThrows(
 
 import { validateNotificationFeed } from "./notifications-common.ts";
 
-interface FixtureButton {
-  action: { url: string };
-}
-
 function feedFixture() {
   return {
     schemaVersion: 1,
@@ -53,14 +49,6 @@ function feedFixture() {
         },
       },
     ],
-  } as unknown as {
-    notifications: Array<
-      {
-        startAt?: string;
-        endAt?: string;
-        content: Record<string, { buttons: FixtureButton[] }>;
-      }
-    >;
   };
 }
 
@@ -138,6 +126,86 @@ Deno.test("impossible notification windows are rejected", () => {
     Error,
     "endAt must be after startAt",
   );
+});
+
+Deno.test("timestamps require an explicit time zone", () => {
+  for (const timestamp of ["", "2026-12-01T00:00:00"]) {
+    for (const key of ["startAt", "endAt"] as const) {
+      const payload = feedFixture();
+      payload.notifications[0][key] = timestamp;
+      assertThrows(() => validateNotificationFeed(payload), Error, key);
+    }
+  }
+  const payload = feedFixture();
+  payload.generatedAt = "2026-12-01";
+  assertThrows(() => validateNotificationFeed(payload), Error, "generatedAt");
+  payload.generatedAt = "2026-12-01T09:00:00+09:00";
+  validateNotificationFeed(payload);
+});
+
+Deno.test("rejects entries with no localized content", () => {
+  const payload = feedFixture();
+  const notifications = [{ ...payload.notifications[0], content: {} }];
+  assertThrows(
+    () => validateNotificationFeed({ ...payload, notifications }),
+    Error,
+    "at least one locale",
+  );
+});
+
+Deno.test("frequency fields reject non-finite numbers", () => {
+  for (const key of ["maxImpressions", "cooldownHours"]) {
+    const payload = feedFixture();
+    const notifications = [{
+      ...payload.notifications[0],
+      frequency: { [key]: JSON.parse("1e400") },
+    }];
+    assertThrows(
+      () => validateNotificationFeed({ ...payload, notifications }),
+      Error,
+      `frequency.${key}`,
+    );
+  }
+});
+
+Deno.test("pref targeting validates the operand type and operator", () => {
+  const payload = feedFixture();
+  const notification = payload.notifications[0];
+  for (
+    const [type, op, value] of [
+      ["int", "eq", "1"],
+      ["int", "in", [1, "2"]],
+      ["int", "eq", 1.5],
+      ["bool", "lt", true],
+      ["int", "contains", 1],
+    ]
+  ) {
+    const targeting = { prefs: [{ name: "floorp.example", type, op, value }] };
+    assertThrows(
+      () =>
+        validateNotificationFeed({
+          ...payload,
+          notifications: [{ ...notification, targeting }],
+        }),
+      Error,
+      "targeting.prefs[0]",
+    );
+  }
+  validateNotificationFeed({
+    ...payload,
+    notifications: [{
+      ...notification,
+      targeting: {
+        locales: [],
+        prefs: [{
+          name: "floorp.example",
+          type: "int",
+          op: "in",
+          value: [1, 2],
+        }],
+      },
+    }],
+  });
 });
 
 Deno.test("empty feed is valid", () => {

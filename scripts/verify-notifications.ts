@@ -7,6 +7,9 @@ function argValue(name: string): string | undefined {
 
 const payloadPath = argValue("--payload") ??
   "notifications/v1/notifications.json";
-const payloadText = await Deno.readTextFile(payloadPath);
-validateNotificationFeed(JSON.parse(payloadText));
+const payload = await Deno.readFile(payloadPath);
+if (payload.byteLength > 256 * 1024) {
+  throw new Error("notification feed exceeds the browser's 256 KiB limit");
+}
+validateNotificationFeed(JSON.parse(new TextDecoder().decode(payload)));
 console.log(`validated ${payloadPath}`);
