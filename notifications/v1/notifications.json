@@ -8,9 +8,6 @@
       "priority": "warning",
       "startAt": "2026-12-01T00:00:00.000Z",
       "endAt": "2026-12-15T00:00:00.000Z",
-      "targeting": {
-        "protonCustomThemes": true
-      },
       "frequency": {
         "once": true,
         "maxImpressions": 1
@@ -18,7 +15,7 @@
       "fallbackLocale": "en-US",
       "content": {
         "en-US": {
-          "message": "Your current design or custom theme is temporarily deprecated during the transition to Nova UI. This is not a permanent removal, and we aim to restore compatibility in future updates. We recommend using the Proton design for now to avoid potential display issues.",
+          "message": "Designs such as Lepton and custom themes are temporarily deprecated during the Nova UI transition. We plan to restore compatibility in future updates and recommend using Proton in the meantime.",
           "buttons": [
             {
               "id": "open-design-settings",
@@ -31,7 +28,7 @@
           ]
         },
         "ja-JP": {
-          "message": "Nova UI への移行に伴い、現在のデザインやカスタムテーマは一時的に非推奨となります。恒久的な廃止ではなく、今後のアップデートでの再対応を目指しています。移行直後は表示が不安定になる可能性があるため、当面は Proton デザインをおすすめします。",
+          "message": "Nova UI への移行に伴い、Lepton などのデザインやカスタムテーマは一時的に非推奨となります。今後の再対応を予定しており、それまでは Proton デザインをおすすめします。",
           "buttons": [
             {
               "id": "open-design-settings",
