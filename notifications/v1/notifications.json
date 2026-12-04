@@ -1,16 +1,13 @@
 {
   "schemaVersion": 1,
-  "generatedAt": "2026-11-30T00:00:00.000Z",
+  "generatedAt": "2026-12-04T23:01:00.000Z",
   "notifications": [
     {
       "id": "nova-lepton-family-deprecation-2026-12",
-      "revision": 1,
+      "revision": 2,
       "priority": "warning",
       "startAt": "2026-12-01T00:00:00.000Z",
       "endAt": "2026-12-15T00:00:00.000Z",
-      "targeting": {
-        "protonCustomThemes": true
-      },
       "frequency": {
         "once": true,
         "maxImpressions": 1
@@ -18,7 +15,7 @@
       "fallbackLocale": "en-US",
       "content": {
         "en-US": {
-          "message": "Your current design or custom theme is deprecated. Existing themes may become unstable or stop rendering correctly when Floorp transitions to the Nova UI in the next release. We recommend switching to the Proton design.",
+          "message": "Lepton-based designs are temporarily deprecated during the Nova UI transition. We plan to restore compatibility in future updates and recommend using Proton in the meantime.",
           "buttons": [
             {
               "id": "open-design-settings",
@@ -31,7 +28,7 @@
           ]
         },
         "ja-JP": {
-          "message": "現在のデザインまたはカスタムテーマは非推奨になりました。次のリリースの Nova UI 移行に伴い、不安定になったり正常に表示されなくなる可能性があります。Proton デザインへの切り替えをおすすめします。",
+          "message": "Nova UI への移行に伴い、Lepton 系のデザインは一時的に非推奨となります。今後の再対応を予定しており、それまでは Proton デザインをおすすめします。",
           "buttons": [
             {
               "id": "open-design-settings",
