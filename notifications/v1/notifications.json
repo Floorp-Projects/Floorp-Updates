@@ -15,7 +15,7 @@
       "fallbackLocale": "en-US",
       "content": {
         "en-US": {
-          "message": "Designs such as Lepton and custom themes are temporarily deprecated during the Nova UI transition. We plan to restore compatibility in future updates and recommend using Proton in the meantime.",
+          "message": "Lepton-based designs are temporarily deprecated during the Nova UI transition. We plan to restore compatibility in future updates and recommend using Proton in the meantime.",
           "buttons": [
             {
               "id": "open-design-settings",
@@ -28,7 +28,7 @@
           ]
         },
         "ja-JP": {
-          "message": "Nova UI への移行に伴い、Lepton などのデザインやカスタムテーマは一時的に非推奨となります。今後の再対応を予定しており、それまでは Proton デザインをおすすめします。",
+          "message": "Nova UI への移行に伴い、Lepton 系のデザインは一時的に非推奨となります。今後の再対応を予定しており、それまでは Proton デザインをおすすめします。",
           "buttons": [
             {
               "id": "open-design-settings",
