@@ -1,15 +1,24 @@
-import { validateNotificationFeed } from "./notifications-common.ts";
+import {
+  notificationFeedPath,
+  validateNotificationPayload,
+} from "./notifications-common.ts";
 
 function argValue(name: string): string | undefined {
   const index = Deno.args.indexOf(name);
   return index >= 0 ? Deno.args[index + 1] : undefined;
 }
 
-const payloadPath = argValue("--payload") ??
-  "notifications/v1/notifications.json";
-const payload = await Deno.readFile(payloadPath);
-if (payload.byteLength > 256 * 1024) {
-  throw new Error("notification feed exceeds the browser's 256 KiB limit");
+const channelIndex = Deno.args.indexOf("--channel");
+const channel = channelIndex < 0 ? "stable" : Deno.args[channelIndex + 1];
+if (!channel) {
+  throw new Error("--channel requires stable, daylight or starlight");
 }
-validateNotificationFeed(JSON.parse(new TextDecoder().decode(payload)));
-console.log(`validated ${payloadPath}`);
+const canonicalPath = notificationFeedPath(channel);
+const payloadPath = argValue("--payload") ?? canonicalPath;
+const payload = await Deno.readFile(payloadPath);
+const { path } = validateNotificationPayload(payload, channel);
+console.log(
+  channel === "stable"
+    ? `validated ${payloadPath}`
+    : `validated ${payloadPath} for ${path}`,
+);

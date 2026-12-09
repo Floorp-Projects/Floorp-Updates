@@ -627,3 +627,114 @@ Deno.test("hold writes latch before deployment and a later ordinary release cann
     await f.cleanup();
   }
 });
+
+function snapshotNotice(channel: "daylight" | "starlight"): string {
+  return JSON.stringify({
+    schemaVersion: 2,
+    channel,
+    generatedAt: "2026-12-09T00:00:00Z",
+    notifications: [{
+      id: `queue-fixture-${channel}`,
+      revision: 1,
+      priority: "info",
+      content: { en: { message: "Offline queue notification fixture." } },
+    }],
+  });
+}
+
+Deno.test("scoped notifications own exactly one channel path and preserve the browser ledger and v1 bytes", async () => {
+  const f = await fixture();
+  try {
+    let state = f.initial;
+    for (
+      const [channel, other] of [["daylight", "starlight"], [
+        "starlight",
+        "daylight",
+      ]] as const
+    ) {
+      const base = state.state.main;
+      const path = `notifications/v2/${channel}/notifications.json`;
+      const sibling = `notifications/v2/${other}/notifications.json`;
+      const payload = snapshotNotice(channel);
+      const expected = await commit(f.repo, base, { [path]: payload });
+      const cross = await commit(f.repo, base, { [sibling]: payload });
+      const mixture = await commit(f.repo, base, {
+        [path]: payload,
+        [NOTIFICATIONS]: payload,
+      });
+      const request = {
+        id: `notice-${channel}`,
+        producer: "notifications",
+        channel,
+        changesDigest:
+          (await describeSharedChanges(f.repo, base, expected)).digest,
+      } as const;
+      state = (await f.apply(state, { kind: "enqueue", request })).snapshot;
+      state =
+        (await f.apply(state, { kind: "claim", id: request.id })).snapshot;
+      const fence = state.state.active!.fence;
+      await assertRejects(
+        f.apply(state, { kind: "publish-commit", fence, commit: cross }),
+        "path",
+      );
+      await assertRejects(
+        f.apply(state, { kind: "publish-commit", fence, commit: mixture }),
+        "path",
+      );
+      state = (await f.apply(state, {
+        kind: "publish-commit",
+        fence,
+        commit: expected,
+      })).snapshot;
+      state = await start(f, state, 1, request.id);
+      state = (await f.apply(state, {
+        kind: "complete",
+        fence,
+        proofs: proof(state, request.id),
+      })).snapshot;
+      assertEquals(state.state.channels, f.initial.state.channels);
+      assertEquals(
+        await git(f.repo, ["show", `${state.state.main}:${path}`]),
+        payload,
+      );
+      assertEquals(
+        await git(f.repo, ["show", `${state.state.main}:${NOTIFICATIONS}`]),
+        await git(f.repo, ["show", `${f.base}:${NOTIFICATIONS}`]),
+      );
+    }
+  } finally {
+    await f.cleanup();
+  }
+});
+
+Deno.test("scoped notification requests verify the exact blob even when the path and intent match", async () => {
+  const f = await fixture();
+  try {
+    const path = "notifications/v2/daylight/notifications.json";
+    const candidate = await commit(f.repo, f.base, {
+      [path]: snapshotNotice("starlight"),
+    });
+    const request = {
+      id: "wrong-notification-root",
+      producer: "notifications",
+      channel: "daylight",
+      changesDigest:
+        (await describeSharedChanges(f.repo, f.base, candidate)).digest,
+    } as const;
+    let state =
+      (await f.apply(f.initial, { kind: "enqueue", request })).snapshot;
+    state = (await f.apply(state, { kind: "claim", id: request.id })).snapshot;
+    await assertRejects(
+      f.apply(state, {
+        kind: "publish-commit",
+        fence: state.state.active!.fence,
+        commit: candidate,
+      }),
+      "channel",
+    );
+    assertEquals((await f.queue.read()).objectId, state.objectId);
+    assertEquals((await f.queue.read()).state.main, f.base);
+  } finally {
+    await f.cleanup();
+  }
+});

@@ -8,6 +8,12 @@ import {
   type PublicationChannel,
   type PublicationEvidence,
 } from "./channel-publication-state.ts";
+import {
+  isSnapshotNotificationChannel,
+  notificationFeedPath,
+  type SnapshotNotificationChannel,
+  validateNotificationPayload,
+} from "./notifications-common.ts";
 import { canonicalJson, TARGET_DEFINITIONS } from "./stable-update-v2.ts";
 
 // These refs belong to the offline prototype, outside both branch and remote namespaces.
@@ -36,7 +42,11 @@ type SharedRequest =
       reason: string;
       proofDigest: string;
     }>
-    | Readonly<{ producer: "notifications" | "flasco" | "legacy" | "site" }>
+    | Readonly<{
+      producer: "notifications";
+      channel?: SnapshotNotificationChannel;
+    }>
+    | Readonly<{ producer: "flasco" | "legacy" | "site" }>
   );
 
 interface DeploymentReceipt {
@@ -283,7 +293,7 @@ function allowedPath(
         path,
       );
     case "notifications":
-      return path === "notifications/v1/notifications.json";
+      return path === notificationFeedPath(request.channel ?? "stable");
     case "flasco":
       return path === "experiments/experiments.json";
     case "legacy":
@@ -453,6 +463,10 @@ async function publishCommit(
     throw new Error("proposed commit differs from the enqueued change digest");
   }
   const { request } = active;
+  if (request.producer === "notifications" && request.channel !== undefined) {
+    const payload = await gitBytes(repo, ["cat-file", "blob", changes[0].blob]);
+    validateNotificationPayload(payload, request.channel);
+  }
   const endpoints = await expectEndpoints(repo, state, commit, request);
   let updated = state;
   if (request.producer === "release") {
@@ -609,6 +623,10 @@ function transition(
     ) {
       throw new Error("unknown shared publication producer");
     }
+    if (
+      request.producer === "notifications" && request.channel !== undefined &&
+      !isSnapshotNotificationChannel(request.channel)
+    ) throw new Error("invalid snapshot notification channel");
     const previous = [
       ...state.queue,
       ...(state.active ? [state.active.request] : []),
