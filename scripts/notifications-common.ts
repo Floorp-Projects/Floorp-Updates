@@ -1,3 +1,27 @@
+export type SnapshotNotificationChannel = "daylight" | "starlight";
+
+const MAX_FEED_BYTES = 256 * 1024;
+const SNAPSHOT_MACHINE_VERSION =
+  /^((?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*))-(daylight|starlight)\.([1-9][0-9]*)$/u;
+const GECKO_VERSION =
+  /^(?:0|[1-9][0-9]*)(?:\.(?:0|[1-9][0-9]*)){1,2}(?:b[1-9][0-9]*)?$/u;
+
+export function isSnapshotNotificationChannel(
+  value: unknown,
+): value is SnapshotNotificationChannel {
+  return value === "daylight" || value === "starlight";
+}
+
+export function notificationFeedPath(channel: string): string {
+  if (channel === "stable") return "notifications/v1/notifications.json";
+  if (isSnapshotNotificationChannel(channel)) {
+    return `notifications/v2/${channel}/notifications.json`;
+  }
+  throw new Error(
+    "notification feed channel must be stable, daylight or starlight",
+  );
+}
+
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
@@ -83,19 +107,93 @@ function validatePrefCondition(value: unknown, path: string): void {
   ) throw new Error(`${path}.op is incompatible with the declared type`);
 }
 
-function validateTargeting(value: unknown, path: string): void {
+function readSnapshotBound(
+  value: string,
+  channel: SnapshotNotificationChannel,
+  path: string,
+) {
+  const match = SNAPSHOT_MACHINE_VERSION.exec(value);
+  if (
+    match?.[0] !== value || match[2] !== channel ||
+    (channel === "starlight" && match[1] !== "0.1.0")
+  ) {
+    throw new Error(`${path} must be a canonical ${channel} machine version`);
+  }
+  return { base: match[1].split("."), sequence: match[3] };
+}
+
+function compareDecimal(left: string, right: string): number {
+  if (left.length !== right.length) return left.length - right.length;
+  return left === right ? 0 : left < right ? -1 : 1;
+}
+
+function validateSnapshotRange(
+  key: "appVersion" | "firefoxVersion",
+  min: string | undefined,
+  max: string | undefined,
+  channel: SnapshotNotificationChannel,
+  path: string,
+): void {
+  if (key === "firefoxVersion") {
+    for (const [bound, version] of [["min", min], ["max", max]] as const) {
+      if (
+        version !== undefined && GECKO_VERSION.exec(version)?.[0] !== version
+      ) {
+        throw new Error(`${path}.${bound} must be a Gecko version`);
+      }
+    }
+    return;
+  }
+  const lower = min === undefined
+    ? undefined
+    : readSnapshotBound(min, channel, `${path}.min`);
+  const upper = max === undefined
+    ? undefined
+    : readSnapshotBound(max, channel, `${path}.max`);
+  if (!lower || !upper) return;
+
+  // Match Floorp's snapshot comparator. Increasing the base still requires a
+  // newer sequence, and neither dimension may go backwards.
+  const baseOrder =
+    lower.base.map((part, index) => compareDecimal(part, upper.base[index]))
+      .find((order) => order !== 0) ?? 0;
+  const sequenceOrder = compareDecimal(lower.sequence, upper.sequence);
+  if (
+    baseOrder > 0 || sequenceOrder > 0 ||
+    (baseOrder !== 0 && sequenceOrder === 0)
+  ) {
+    throw new Error(
+      `${path} bounds are backwards in base or snapshot sequence`,
+    );
+  }
+}
+
+function validateTargeting(
+  value: unknown,
+  path: string,
+  channel?: SnapshotNotificationChannel,
+): void {
   if (!isRecord(value)) throw new Error(`${path} must be an object`);
   for (const key of ["os", "locales", "designInterfaces"]) {
     if (value[key] !== undefined) {
       validateStringArray(value[key], `${path}.${key}`);
     }
   }
-  for (const key of ["appVersion", "firefoxVersion"]) {
+  for (const key of ["appVersion", "firefoxVersion"] as const) {
     const range = value[key];
     if (range !== undefined) {
       if (!isRecord(range)) throw new Error(`${path}.${key} must be an object`);
       if (!optionalString(range.min) || !optionalString(range.max)) {
         throw new Error(`${path}.${key} bounds must be strings`);
+      }
+      if (channel !== undefined) {
+        validateSnapshotRange(
+          key,
+          range.min,
+          range.max,
+          channel,
+          `${path}.${key}`,
+        );
       }
     }
   }
@@ -166,6 +264,30 @@ export function validateNotificationFeed(value: unknown): void {
   if (value.schemaVersion !== 1) {
     throw new Error("feed schemaVersion must be 1");
   }
+  validateFeedContents(value);
+}
+
+export function validateSnapshotNotificationFeed(
+  value: unknown,
+  channel: SnapshotNotificationChannel,
+): void {
+  if (!isSnapshotNotificationChannel(channel)) {
+    throw new Error("invalid snapshot notification channel");
+  }
+  if (!isRecord(value)) throw new Error("feed must be an object");
+  if (value.schemaVersion !== 2) {
+    throw new Error("snapshot feed schemaVersion must be 2");
+  }
+  if (value.channel !== channel) {
+    throw new Error("snapshot feed channel differs from the requested channel");
+  }
+  validateFeedContents(value, channel);
+}
+
+function validateFeedContents(
+  value: Record<string, unknown>,
+  channel?: SnapshotNotificationChannel,
+): void {
   if (typeof value.generatedAt !== "string" || !validDate(value.generatedAt)) {
     throw new Error("generatedAt must be a valid date");
   }
@@ -204,7 +326,7 @@ export function validateNotificationFeed(value: unknown): void {
       new Date(notification.startAt) >= new Date(notification.endAt)
     ) throw new Error(`${path} endAt must be after startAt`);
     if (notification.targeting !== undefined) {
-      validateTargeting(notification.targeting, `${path}.targeting`);
+      validateTargeting(notification.targeting, `${path}.targeting`, channel);
     }
     if (notification.frequency !== undefined) {
       if (!isRecord(notification.frequency)) {
@@ -229,4 +351,32 @@ export function validateNotificationFeed(value: unknown): void {
     }
     validateContent(notification.content, `${path}.content`);
   }
+}
+
+/** Validate authored bytes without reading, writing or discovering feed paths. */
+export function validateNotificationPayload(
+  payload: Uint8Array,
+  channel = "stable",
+): {
+  path: string;
+} {
+  const path = notificationFeedPath(channel);
+  if (payload.byteLength > MAX_FEED_BYTES) {
+    throw new Error("notification feed exceeds the browser's 256 KiB limit");
+  }
+  let text: string;
+  try {
+    text = new TextDecoder("utf-8", { fatal: channel !== "stable" }).decode(
+      payload,
+    );
+  } catch (error) {
+    throw new Error("notification payload must be valid UTF-8", {
+      cause: error,
+    });
+  }
+  const value: unknown = JSON.parse(text);
+  if (isSnapshotNotificationChannel(channel)) {
+    validateSnapshotNotificationFeed(value, channel);
+  } else validateNotificationFeed(value);
+  return { path };
 }
