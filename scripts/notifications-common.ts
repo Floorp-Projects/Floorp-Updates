@@ -152,18 +152,13 @@ function validateSnapshotRange(
     : readSnapshotBound(max, channel, `${path}.max`);
   if (!lower || !upper) return;
 
-  // Match Floorp's snapshot comparator. Increasing the base still requires a
-  // newer sequence, and neither dimension may go backwards.
+  // The base orders releases first. A snapshot sequence belongs to its base.
   const baseOrder =
     lower.base.map((part, index) => compareDecimal(part, upper.base[index]))
       .find((order) => order !== 0) ?? 0;
-  const sequenceOrder = compareDecimal(lower.sequence, upper.sequence);
-  if (
-    baseOrder > 0 || sequenceOrder > 0 ||
-    (baseOrder !== 0 && sequenceOrder === 0)
-  ) {
+  if ((baseOrder || compareDecimal(lower.sequence, upper.sequence)) > 0) {
     throw new Error(
-      `${path} bounds are backwards in base or snapshot sequence`,
+      `${path} bounds are backwards in machine version order`,
     );
   }
 }

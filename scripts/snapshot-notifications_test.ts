@@ -1,3 +1,6 @@
+import machineVersions from "./fixtures/channel-machine-versions.json" with {
+  type: "json",
+};
 import {
   notificationFeedPath,
   validateNotificationFeed,
@@ -85,7 +88,7 @@ Deno.test("snapshot authoring always selects the requested canonical channel pat
   );
 });
 
-Deno.test("machine bounds compare exact Daylight decimal base and sequence in both dimensions", () => {
+Deno.test("machine bounds preserve decimal ordering at large values", () => {
   const day = fixture();
   const change = (min: string, max: string) => ({
     ...day,
@@ -115,14 +118,32 @@ Deno.test("machine bounds compare exact Daylight decimal base and sequence in bo
       ],
       ["9007199254740993.1.0-daylight.11", "9007199254740992.1.0-daylight.12"],
       ["12.21.6-daylight.9", "12.21.5-daylight.11"],
-      ["12.21.5-daylight.9", "12.21.6-daylight.9"],
-      ["12.21.5-daylight.9", "12.21.6-daylight.8"],
     ]
   ) {
     assertRejects(
       () => validateSnapshotNotificationFeed(change(min, max), "daylight"),
       "appVersion",
     );
+  }
+});
+
+Deno.test("snapshot bounds follow the shared base and sequence ordering", async (t) => {
+  for (
+    const { name, local, remote, comparison } of machineVersions.orderCases
+  ) {
+    const channel = local.includes("-daylight.")
+      ? "daylight"
+      : local.includes("-starlight.")
+      ? "starlight"
+      : null;
+    if (!channel || comparison === null) continue;
+    await t.step(name, () => {
+      const feed = fixture(channel);
+      feed.notifications[0].targeting.appVersion = { min: local, max: remote };
+      const validate = () => validateSnapshotNotificationFeed(feed, channel);
+      if (comparison < 0) assertRejects(validate, "appVersion");
+      else validate();
+    });
   }
 });
 
