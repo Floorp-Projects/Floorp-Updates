@@ -7,6 +7,9 @@ import {
   type PublicationEvidence,
 } from "./channel-publication-state.ts";
 import { planDaylightFeed } from "./daylight-feed-plan.ts";
+import machineVersions from "./fixtures/channel-machine-versions.json" with {
+  type: "json",
+};
 import { canonicalJson } from "./stable-update-v2.ts";
 
 const BASE = "a".repeat(40);
@@ -87,7 +90,7 @@ function fixture({
   const release = {
     repository: "Floorp-Projects/Floorp",
     id: 200 + generation,
-    tag: `daylight-snapshot-${sequence}`,
+    tag: `daylight-snapshot-${baseVersion}.${sequence}`,
     sourceCommit: FLOORP,
   };
   const target = (name: string, id: number) => {
@@ -336,7 +339,7 @@ Deno.test("Daylight plan renders the Floorp draft XML contract and leaves Stable
   );
 });
 
-Deno.test("same snapshot sequence is a no-op only for identical input and undrifted committed XML", () => {
+Deno.test("same machine version is a no-op only for identical input and undrifted committed XML", () => {
   const original = fixture();
   const snapshot = published(original);
   const replay = {
@@ -362,7 +365,50 @@ Deno.test("same snapshot sequence is a no-op only for identical input and undrif
         runtimeCommit: "e".repeat(40),
       }),
       snapshot,
-    )), "same snapshot sequence");
+    )), "same machine version");
+});
+
+Deno.test("Daylight writer follows the shared base and sequence ordering", async (t) => {
+  for (
+    const { name, local, remote, comparison } of machineVersions.orderCases
+  ) {
+    if (comparison === null || !local.includes("-daylight.")) continue;
+    await t.step(name, () => {
+      const [baseVersion, sequence] = local.split("-daylight.");
+      const [remoteBase, remoteSequence] = remote.split("-daylight.");
+      const current = fixture({ baseVersion, sequence: Number(sequence) });
+      const snapshot = published(current);
+      if (comparison === 0) {
+        const replay = {
+          ...firstInput(current),
+          handoff: { ...current.handoff, expectedBaseCommit: COMMITTED },
+          snapshot,
+        };
+        assertEquals(planDaylightFeed(replay).writes, []);
+        return;
+      }
+      const candidate = fixture({
+        baseVersion: remoteBase,
+        sequence: Number(remoteSequence),
+        generation: 42,
+      });
+      const input = followup(candidate, snapshot);
+      if (comparison < 0) {
+        assertRejects(
+          () => planDaylightFeed(input),
+          baseVersion === remoteBase
+            ? "older snapshot sequence"
+            : "base downgrade",
+        );
+        return;
+      }
+      const plan = planDaylightFeed(input);
+      assertEquals(plan.next.machineVersion, remote);
+      assertEquals(plan.writes.length, PATHS.length);
+      assertEquals(plan.next.releaseId === snapshot.prior.releaseId, false);
+      assertEquals(candidate.release.tag === current.release.tag, false);
+    });
+  }
 });
 
 Deno.test("same-day Runtime-only respin needs a newer snapshot sequence and accepts unchanged source and Gecko", () => {
@@ -406,11 +452,21 @@ Deno.test("Gecko beta order, base version and snapshot sequence each reject an i
       fixture({
         sequence: 8,
         generation: 42,
-        baseVersion: "12.22.0",
+        baseVersion: "12.21.6",
         geckoVersion: "163.0b1",
       }),
       previous,
     )), "older snapshot sequence");
+  assertRejects(() =>
+    planDaylightFeed(followup(
+      fixture({
+        sequence: 1,
+        generation: 42,
+        baseVersion: "12.22.0",
+        geckoVersion: "162.0b9",
+      }),
+      previous,
+    )), "Gecko downgrade");
   assertEquals(
     planDaylightFeed(followup(
       fixture({ sequence: 10, generation: 42, geckoVersion: "162.0" }),

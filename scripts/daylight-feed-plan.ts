@@ -493,17 +493,21 @@ function checkForwardVersions(
   prior: DaylightOffer,
   releaseId: number,
 ): void {
-  const oldSequence = BigInt(prior.snapshotSequence);
-  const sequence = BigInt(versions.sequence);
-  if (sequence < oldSequence) throw new Error("older snapshot sequence");
-  if (sequence === oldSequence) return;
+  if (versions.machineVersion === prior.machineVersion) return;
   const [, oldBase] = match(
     prior.machineVersion,
     MACHINE,
     "prior machineVersion",
   );
-  if (compareFirefoxVersion(versions.base, oldBase) < 0) {
+  const baseOrder = compareFirefoxVersion(versions.base, oldBase);
+  if (baseOrder < 0) {
     throw new Error("Daylight base downgrade");
+  }
+  if (
+    baseOrder === 0 &&
+    BigInt(versions.sequence) < BigInt(prior.snapshotSequence)
+  ) {
+    throw new Error("older snapshot sequence");
   }
   if (compareGecko(versions.geckoVersion, prior.geckoVersion) < 0) {
     throw new Error("Daylight Gecko downgrade");
@@ -627,9 +631,9 @@ export function planDaylightFeed(input: DaylightPlanInput) {
     endpointSetDigest,
     approvedMars,
   };
-  if (prior?.snapshotSequence === versions.sequence) {
+  if (prior?.machineVersion === versions.machineVersion) {
     if (!same(next, prior)) {
-      throw new Error("same snapshot sequence has different input");
+      throw new Error("same machine version has different input");
     }
     return { ...plan, writes: [] };
   }
