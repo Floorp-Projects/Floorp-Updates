@@ -86,6 +86,10 @@ function fixture({
     identity,
     runtime: { flavor: "daylight", train: "nora-beta", commit: runtimeCommit },
     versions,
+    builds: {
+      linux: { buildID: BUILD_ID, buildID2: BUILD_ID_2 },
+      mac: { buildID: BUILD_ID, buildID2: BUILD_ID_2 },
+    },
   };
   const release = {
     repository: "Floorp-Projects/Floorp",
@@ -594,6 +598,55 @@ Deno.test("immutable release and asset IDs and both hashes are bound to observed
         targets: { ...f.targets, linux: changed },
       }), message);
   }
+});
+
+Deno.test("a first offer binds each observed build identity to the approved candidate", () => {
+  const f = fixture();
+  const input = firstInput(f);
+  const linux = f.targets.linux;
+  for (
+    const patch of [
+      { buildID: "20261209175451" },
+      { buildID2: "019afa12-3456-7123-8123-0123456789ac" },
+    ]
+  ) {
+    assertRejects(
+      () =>
+        planDaylightFeed({
+          ...input,
+          targets: {
+            ...f.targets,
+            linux: { ...linux, artifact: { ...linux.artifact, ...patch } },
+          },
+        }),
+      "approved build identity",
+    );
+  }
+  assertRejects(
+    () =>
+      planDaylightFeed(replaceMetadata(input, {
+        ...f.candidate,
+        builds: { mac: f.candidate.builds.mac },
+      })),
+    "approved builds",
+  );
+  const distinct = { buildID: "20261209175451", buildID2: BUILD_ID_2 };
+  const approved = replaceMetadata(input, {
+    ...f.candidate,
+    builds: { ...f.candidate.builds, linux: distinct },
+  });
+  const valid = planDaylightFeed({
+    ...approved,
+    targets: {
+      ...f.targets,
+      linux: { ...linux, artifact: { ...linux.artifact, ...distinct } },
+    },
+  });
+  assertEquals(
+    valid.writes[0].xml.includes(`buildID="${distinct.buildID}"`),
+    true,
+  );
+  assertEquals(valid.writes[1].xml.includes(`buildID="${BUILD_ID}"`), true);
 });
 
 Deno.test("Daylight planner rejects hold, changed base, cross-channel input, and stale or partial targets", () => {

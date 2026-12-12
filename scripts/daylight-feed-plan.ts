@@ -252,6 +252,13 @@ function checkTargetSet(
   }
 }
 
+function readBuildIdentity(record: Record<string, unknown>) {
+  return {
+    buildID: buildId(record.buildID),
+    buildID2: match(record.buildID2, UUID_V7, "buildID2")[0],
+  };
+}
+
 function readCandidate(
   input: DaylightPlanInput,
   state: ChannelPublicationState,
@@ -267,7 +274,7 @@ function readCandidate(
     JSON.parse(
       new TextDecoder("utf-8", { fatal: true }).decode(candidateMetadata),
     ),
-    ["schemaVersion", "identity", "runtime", "versions"],
+    ["schemaVersion", "identity", "runtime", "versions", "builds"],
     "candidate metadata",
   );
   if (metadata.schemaVersion !== 1) {
@@ -321,9 +328,22 @@ function readCandidate(
       "active candidate must reach the released stage before planning XML",
     );
   }
+  const builds = fields(
+    metadata.builds,
+    handoff.approvedTargets,
+    "approved builds",
+  );
   return {
     identity: authoritative.identity,
     versions: readVersions(metadata.versions),
+    builds: Object.fromEntries(
+      Object.entries(builds).map(([key, identity]) => [
+        key,
+        readBuildIdentity(
+          fields(identity, ["buildID", "buildID2"], `${key} approved build`),
+        ),
+      ]),
+    ),
   };
 }
 
@@ -343,8 +363,7 @@ function readArtifact(value: unknown) {
     "snapshot artifact mar",
   );
   return {
-    buildID: buildId(artifact.buildID),
-    buildID2: match(artifact.buildID2, UUID_V7, "buildID2")[0],
+    ...readBuildIdentity(artifact),
     size: positive(mar.size, "MAR size"),
     url: mar.url,
     sha512: match(mar.sha512, SHA512, "MAR SHA-512")[0],
@@ -356,6 +375,7 @@ function verifyMar(
   target: ObservedTarget,
   handoff: DaylightHandoff,
   versions: ReturnType<typeof readVersions>,
+  build: ReturnType<typeof readBuildIdentity>,
 ) {
   const { releaseAsset } = target;
   if (
@@ -379,6 +399,13 @@ function verifyMar(
     throw new Error(`${key} release asset differs from the signed MAR`);
   }
   const artifact = readArtifact(target.artifact);
+  if (
+    artifact.buildID !== build.buildID || artifact.buildID2 !== build.buildID2
+  ) {
+    throw new Error(
+      `${key} snapshot artifact differs from the approved build identity`,
+    );
+  }
   const url =
     `https://github.com/${handoff.release.repository}/releases/download/${handoff.release.tag}/${name}`;
   if (
@@ -549,7 +576,14 @@ export function planDaylightFeed(input: DaylightPlanInput) {
     throw new Error("expected a Daylight release ledger");
   }
   if (state.hold !== null) throw new Error("Daylight is on hold");
-  const { identity, versions } = readCandidate(input, state);
+  const keys = handoff.approvedTargets;
+  if (
+    !keys.length || new Set(keys).size !== keys.length ||
+    keys.some((key) => !TARGET_KEYS.includes(key))
+  ) {
+    throw new Error("invalid Daylight target inventory");
+  }
+  const { identity, versions, builds } = readCandidate(input, state);
   const expectedRelease = handoff.release;
   positive(expectedRelease.id, "release ID");
   if (release.immutable !== true) {
@@ -572,13 +606,6 @@ export function planDaylightFeed(input: DaylightPlanInput) {
     "pinned release tag",
   );
 
-  const keys = handoff.approvedTargets;
-  if (
-    !keys.length || new Set(keys).size !== keys.length ||
-    keys.some((key) => !TARGET_KEYS.includes(key))
-  ) {
-    throw new Error("invalid Daylight target inventory");
-  }
   checkTargetSet(keys, input.targets, "observed release");
   checkTargetSet(keys, expectedRelease.assetIds, "approved release");
   checkTargetSet(keys, handoff.signing.targets, "signing receipt");
@@ -601,6 +628,7 @@ export function planDaylightFeed(input: DaylightPlanInput) {
       input.targets[definition.key]!,
       handoff,
       versions,
+      builds[definition.key],
     ),
   }));
   if (
