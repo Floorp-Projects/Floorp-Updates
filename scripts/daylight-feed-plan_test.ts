@@ -482,6 +482,52 @@ Deno.test("Gecko beta order, base version and snapshot sequence each reject an i
     )), "Gecko downgrade");
 });
 
+Deno.test("a Daylight base reset preserves Gecko's ordering of dotted version parts", () => {
+  for (
+    const [priorGecko, offeredGecko, older] of [
+      ["162.0.0b1", "162.0b1", true],
+      ["162.0b1", "162.0.0b1", false],
+      ["162.0b10", "162.0.0b1", false],
+      ["162.0.0b1", "162.0b10", true],
+      ["162.0.0b1", "162.0", false],
+      ["162.0", "162.0.0b1", true],
+      ["162.0.0", "162.0", false],
+      ["162.0", "162.0.1b1", false],
+    ] as const
+  ) {
+    const prior = published(fixture({ geckoVersion: priorGecko }));
+    const input = followup(
+      fixture({
+        baseVersion: "12.22.0",
+        sequence: 1,
+        generation: 42,
+        geckoVersion: offeredGecko,
+      }),
+      prior,
+    );
+    if (older) {
+      assertRejects(() => planDaylightFeed(input), "Gecko downgrade");
+    } else {
+      assertEquals(planDaylightFeed(input).next.geckoVersion, offeredGecko);
+    }
+  }
+});
+
+Deno.test("Gecko beta sequence must fit the native comparator's signed integer", () => {
+  assertEquals(
+    planDaylightFeed(firstInput(fixture({ geckoVersion: "162.0b2147483647" })))
+      .next.geckoVersion,
+    "162.0b2147483647",
+  );
+  assertRejects(
+    () =>
+      planDaylightFeed(
+        firstInput(fixture({ geckoVersion: "162.0b2147483648" })),
+      ),
+    "Gecko beta sequence",
+  );
+});
+
 Deno.test("prior machine version cannot be rewritten independently of verified XML bytes", () => {
   const before = published(fixture({ baseVersion: "12.22.0" }));
   const next = fixture({

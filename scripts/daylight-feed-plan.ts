@@ -164,6 +164,19 @@ function buildId(value: unknown): string {
   return id;
 }
 
+function readGeckoVersion(value: unknown) {
+  const [version, numeric, rawBeta] = match(value, GECKO, "Gecko version");
+  const parts = numeric.split(".").map(Number);
+  if (parts.some((part) => part > 65535)) {
+    throw new Error("Windows version exceeds a 16-bit component");
+  }
+  const beta = rawBeta === undefined ? undefined : Number(rawBeta);
+  if (beta !== undefined && beta > 2147483647) {
+    throw new Error("Gecko beta sequence exceeds the native comparison range");
+  }
+  return { version, parts, beta };
+}
+
 function readVersions(value: unknown) {
   const versions = fields(value, [
     "schemaVersion",
@@ -189,17 +202,9 @@ function readVersions(value: unknown) {
   if (versions.snapshotSequence !== sequence) {
     throw new Error("snapshotSequence differs from machineVersion");
   }
-  const [geckoVersion, geckoBase] = match(
-    versions.geckoVersion,
-    GECKO,
-    "Gecko version",
-  );
+  const { version: geckoVersion } = readGeckoVersion(versions.geckoVersion);
   const windows = [...base.split(".").map(Number), Number(sequence)];
-  if (
-    [...windows, ...geckoBase.split(".").map(Number)].some((number) =>
-      number > 65535
-    )
-  ) {
+  if (windows.some((number) => number > 65535)) {
     throw new Error("Windows version exceeds a 16-bit component");
   }
   if (!same(versions.windowsProductVersion, windows)) {
@@ -217,13 +222,23 @@ function readVersions(value: unknown) {
 }
 
 function compareGecko(left: string, right: string): number {
-  const [, a, betaA] = match(left, GECKO, "Gecko version");
-  const [, b, betaB] = match(right, GECKO, "prior Gecko version");
-  const numeric = compareFirefoxVersion(a, b);
-  if (numeric !== 0 || betaA === betaB) return numeric;
-  if (betaA === undefined) return 1;
-  if (betaB === undefined) return -1;
-  return BigInt(betaA) < BigInt(betaB) ? -1 : 1;
+  const a = readGeckoVersion(left);
+  const b = readGeckoVersion(right);
+  for (
+    let index = 0;
+    index < Math.max(a.parts.length, b.parts.length);
+    index++
+  ) {
+    const numeric = (a.parts[index] ?? 0) - (b.parts[index] ?? 0);
+    if (numeric !== 0) return numeric;
+    const betaA = index === a.parts.length - 1 ? a.beta : undefined;
+    const betaB = index === b.parts.length - 1 ? b.beta : undefined;
+    if (betaA === betaB) continue;
+    if (betaA === undefined) return 1;
+    if (betaB === undefined) return -1;
+    return betaA - betaB;
+  }
+  return 0;
 }
 
 function checkTargetSet(
