@@ -458,6 +458,7 @@ function readCandidate(
   const pin = authoritative.steps.find(({ stage }) => stage === "pin-merged");
   if (
     runtime.flavor !== flavor || runtime.train !== handoff.runtimeTrain ||
+    (flavor === "daylight" && runtime.train !== RUNTIME_TRACKING_REFS.beta) ||
     pin?.stage !== "pin-merged" || runtime.commit !== pin.runtimeCommit
   ) {
     throw new Error(
@@ -563,6 +564,13 @@ function verifyMar(
     /^[a-zA-Z0-9][a-zA-Z0-9._-]*\.mar$/u,
     "signed MAR name",
   )[0];
+  // Receipt and asset can agree with each other even if they refer to a
+  // different channel or architecture. Derive the name from the target.
+  const expectedName = TARGET_DEFINITIONS.find((target) => target.key === key)!
+    .assetName.replace(/^floorp-/u, `floorp-${flavor}-`);
+  if (name !== expectedName) {
+    throw new Error(`${key} signed MAR name must be ${expectedName}`);
+  }
   const size = positive(signed.size, "signed MAR size");
   match(signed.digest, SHA256, "signed MAR digest");
   if (

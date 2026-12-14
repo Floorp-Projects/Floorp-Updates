@@ -152,6 +152,7 @@ function fixture({
   };
   return {
     candidate,
+    target,
     identity,
     handoff,
     candidateMetadata,
@@ -727,4 +728,150 @@ Deno.test("metadata enforces the canonical sequence and the Windows 16-bit produ
       ...f.candidate,
       versions: { ...f.candidate.versions, snapshotSequence: "09" },
     })), "snapshotSequence");
+});
+
+Deno.test("Daylight rejects a release train even if both metadata and handoff select it", () => {
+  const f = fixture();
+  const input = firstInput(f);
+  const metadata = f.candidate;
+  const wrong = replaceMetadata(input, {
+    ...metadata,
+    runtime: { ...metadata.runtime, train: "nora-0.2.0" },
+  });
+  assertRejects(
+    () =>
+      planDaylightFeed({
+        ...wrong,
+        handoff: { ...wrong.handoff, runtimeTrain: "nora-0.2.0" },
+      }),
+    "Runtime pin",
+  );
+});
+
+Deno.test("Daylight verifies all desktop targets and uses one universal Mac asset", () => {
+  const f = fixture();
+  const input = firstInput(f);
+  const metadata = f.candidate;
+  const windows = f.target("floorp-daylight-windows-x86_64-full.mar", 8001);
+  const arm = f.target("floorp-daylight-linux-aarch64-full.mar", 8002);
+  const expanded = replaceMetadata(input, {
+    ...metadata,
+    builds: {
+      ...metadata.builds,
+      windows: metadata.builds.linux,
+      linuxAarch64: metadata.builds.linux,
+    },
+  });
+  const { handoff } = expanded;
+  const full = {
+    ...expanded,
+    handoff: {
+      ...handoff,
+      approvedTargets: ["windows", "linux", "linuxAarch64", "mac"] as const,
+      release: {
+        ...handoff.release,
+        assetIds: {
+          ...handoff.release.assetIds,
+          windows: 8001,
+          linuxAarch64: 8002,
+        },
+      },
+      signing: {
+        ...handoff.signing,
+        targets: {
+          ...handoff.signing.targets,
+          windows: windows.signed,
+          linuxAarch64: arm.signed,
+        },
+      },
+    },
+    targets: {
+      ...expanded.targets,
+      windows: windows.asset,
+      linuxAarch64: arm.asset,
+    },
+  };
+  const plan = planDaylightFeed(full);
+  const xml = Object.fromEntries(
+    plan.writes.map(({ path, xml }) => [path, xml]),
+  );
+  assertEquals(
+    Object.keys(xml).sort(),
+    [
+      ...PATHS,
+      "browser/daylight/WINNT/x86_64/update.xml",
+      "browser/daylight/Linux/aarch64/update.xml",
+    ].sort(),
+  );
+  assertEquals(
+    xml["browser/daylight/Darwin/x86_64/update.xml"],
+    xml["browser/daylight/Darwin/aarch64/update.xml"],
+  );
+  assertEquals(Object.keys(plan.approvedMars).length, 4);
+  assertEquals(
+    xml["browser/daylight/WINNT/x86_64/update.xml"].includes(
+      windows.asset.releaseAsset.url,
+    ),
+    true,
+  );
+  assertEquals(
+    xml["browser/daylight/Linux/aarch64/update.xml"].includes(
+      arm.asset.releaseAsset.url,
+    ),
+    true,
+  );
+  // A correctly hashed ARM MAR, mislabeled as Windows at every handoff, must fail.
+  const swapped = f.target("floorp-daylight-linux-aarch64-full.mar", 8001);
+  const wrongArm = f.target("floorp-daylight-windows-x86_64-full.mar", 8002);
+  const swappedInput = {
+    ...full,
+    handoff: {
+      ...full.handoff,
+      signing: {
+        ...full.handoff.signing,
+        targets: {
+          ...full.handoff.signing.targets,
+          windows: swapped.signed,
+          linuxAarch64: wrongArm.signed,
+        },
+      },
+    },
+    targets: {
+      ...full.targets,
+      windows: swapped.asset,
+      linuxAarch64: wrongArm.asset,
+    },
+  };
+  assertRejects(() => planDaylightFeed(swappedInput), "signed MAR name");
+});
+
+Deno.test("Daylight rejects a different channel's filename even if all asset hashes and URLs agree", () => {
+  const f = fixture();
+  const input = firstInput(f);
+  const current = input.targets.linux!;
+  const name = "floorp-starlight-linux-x86_64-full.mar";
+  const { releaseAsset: asset } = current;
+  const url = asset.url.replace(asset.name, name);
+  const artifact = f.targets.linux.artifact;
+  const wrong = {
+    ...current,
+    releaseAsset: { ...asset, name, url },
+    artifact: { ...artifact, mar: { ...artifact.mar, url } },
+  };
+  const signing = input.handoff.signing;
+  assertRejects(() =>
+    planDaylightFeed({
+      ...input,
+      handoff: {
+        ...input.handoff,
+        signing: {
+          ...signing,
+          targets: {
+            ...signing.targets,
+            linux: { mar: { ...signing.targets.linux!.mar, name } },
+          },
+        },
+      },
+      targets: { ...input.targets, linux: wrong },
+    }), "signed MAR name");
 });

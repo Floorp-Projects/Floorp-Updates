@@ -225,7 +225,7 @@ export function fixture({
       files: {},
     },
   };
-  return { input, manifest, metadata, prepare, linux, mac };
+  return { input, manifest, metadata, prepare, linux, mac, asset };
 }
 
 function setCandidate(
@@ -597,4 +597,132 @@ Deno.test("Starlight retries identical releases, rejects source respins without 
     ).next.geckoVersion,
     "163.0b3",
   );
+});
+
+Deno.test("Starlight verifies all desktop targets and uses one universal Mac asset", () => {
+  const f = fixture();
+  const input = f.input;
+  const metadata = f.metadata;
+  const windows = f.asset("windows-x86_64", 8001);
+  const arm = f.asset("linux-aarch64", 8002);
+  const expanded = setCandidate(input, {
+    ...metadata,
+    builds: {
+      ...metadata.builds,
+      windows: metadata.builds.linux,
+      linuxAarch64: metadata.builds.linux,
+    },
+  });
+  const { handoff } = expanded;
+  const full = {
+    ...expanded,
+    handoff: {
+      ...handoff,
+      approvedTargets: ["windows", "linux", "linuxAarch64", "mac"] as const,
+      release: {
+        ...handoff.release,
+        assetIds: {
+          ...handoff.release.assetIds,
+          windows: 8001,
+          linuxAarch64: 8002,
+        },
+      },
+      signing: {
+        ...handoff.signing,
+        targets: {
+          ...handoff.signing.targets,
+          windows: windows.signed,
+          linuxAarch64: arm.signed,
+        },
+      },
+    },
+    targets: {
+      ...expanded.targets,
+      windows: windows.observed,
+      linuxAarch64: arm.observed,
+    },
+  };
+  const plan = planStarlightPreviewFeed(full);
+  const xml = Object.fromEntries(
+    plan.writes.map(({ path, xml }) => [path, xml]),
+  );
+  eq(
+    Object.keys(xml).sort(),
+    [
+      ...PATHS,
+      "browser/starlight/WINNT/x86_64/update.xml",
+      "browser/starlight/Linux/aarch64/update.xml",
+    ].sort(),
+  );
+  eq(
+    xml["browser/starlight/Darwin/x86_64/update.xml"],
+    xml["browser/starlight/Darwin/aarch64/update.xml"],
+  );
+  eq(Object.keys(plan.approvedMars).length, 4);
+  eq(
+    xml["browser/starlight/WINNT/x86_64/update.xml"].includes(
+      windows.observed.releaseAsset.url,
+    ),
+    true,
+  );
+  eq(
+    xml["browser/starlight/Linux/aarch64/update.xml"].includes(
+      arm.observed.releaseAsset.url,
+    ),
+    true,
+  );
+  // A correctly hashed ARM MAR, mislabeled as Windows at every handoff, must fail.
+  const swapped = f.asset("linux-aarch64", 8001);
+  const wrongArm = f.asset("windows-x86_64", 8002);
+  const swappedInput = {
+    ...full,
+    handoff: {
+      ...full.handoff,
+      signing: {
+        ...full.handoff.signing,
+        targets: {
+          ...full.handoff.signing.targets,
+          windows: swapped.signed,
+          linuxAarch64: wrongArm.signed,
+        },
+      },
+    },
+    targets: {
+      ...full.targets,
+      windows: swapped.observed,
+      linuxAarch64: wrongArm.observed,
+    },
+  };
+  rejects(() => planStarlightPreviewFeed(swappedInput), "signed MAR name");
+});
+
+Deno.test("Starlight rejects a different channel's filename even if all asset hashes and URLs agree", () => {
+  const f = fixture();
+  const input = f.input;
+  const current = input.targets.linux!;
+  const name = "floorp-daylight-linux-x86_64-full.mar";
+  const { releaseAsset: asset } = current;
+  const url = asset.url.replace(asset.name, name);
+  const artifact = f.linux.observed.artifact;
+  const wrong = {
+    ...current,
+    releaseAsset: { ...asset, name, url },
+    artifact: { ...artifact, mar: { ...artifact.mar, url } },
+  };
+  const signing = input.handoff.signing;
+  rejects(() =>
+    planStarlightPreviewFeed({
+      ...input,
+      handoff: {
+        ...input.handoff,
+        signing: {
+          ...signing,
+          targets: {
+            ...signing.targets,
+            linux: { mar: { ...signing.targets.linux!.mar, name } },
+          },
+        },
+      },
+      targets: { ...input.targets, linux: wrong },
+    }), "signed MAR name");
 });
