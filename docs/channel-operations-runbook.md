@@ -71,3 +71,22 @@ python3 scripts/preview_cadence.py daylight 2026-12-15 --last 2026-12-01 \
 hold（終了値1）や入力エラーでは進めない。review（終了値0）は審査候補に限る。
 このツールは申告した差分と残量を使うオフライン判定で、配布停止、出所確認、実機検証を代替しない。
 正式署名と初回配信はそれぞれ直前に責任者へ確認する。
+
+## Daylight と Stable の配信元
+
+両製品は Floorp-Projects/Floorp の Releases と Floorp-Updates の main を共有する。
+Daylight は専用タグの Pre-release とし、Latest は Stable に保持する。
+更新先は https://updates.floorp.app/browser/daylight/{OS}/{arch}/update.xml とし、
+既存の browser/stable 以下と browser/latest.json は変更しない。
+qualification-daylight は試験専用で、製品の参照先には使わない。
+
+check-daylight-main.yml は専用の読み取り専用ジョブ。main の固定コミットから一時的な
+Git ツリーを作り、初回の更新なし XML 5件以外の全エントリが一致することを確認する。
+ローカルでは python3 -B scripts/daylight_main.py リポジトリのパス mainの完全なSHA で実行する。
+既に更新が提供されていれば初期化を拒否する。署名、push、公開権限は持たない。
+
+本番切替前に、Daylight の書き込み経路を Stable の起動条件・署名権限から分離する。
+main への反映は全 writer で直列化し、親 SHA が変われば再計画する。Stable の緊急対応を優先する。
+upload-cfp.yml は main 全体を Pages に配信するため、反映前に既存の配信と競合しないことを確認し、
+反映後は deployment ID と対象 SHA を照合して Stable の公開バイトも確認する。
+この予行演習のみでは本番への反映を許可しない。

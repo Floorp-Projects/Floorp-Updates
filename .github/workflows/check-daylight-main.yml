@@ -1,0 +1,31 @@
+name: Rehearse Daylight on shared Updates main
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/check-daylight-main.yml'
+      - 'scripts/*daylight_main.py'
+      - 'scripts/isolated_feed.py'
+      - 'scripts/verify_channel_publication.py'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  rehearse:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+          path: tools
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+          ref: refs/heads/main
+          path: shared
+      - name: Check Daylight bootstrap without a commit or deployment
+        run: |
+          python3 -B -m unittest discover -s tools/scripts -p test_daylight_main.py
+          python3 -B tools/scripts/daylight_main.py shared "$(git -C shared rev-parse HEAD)"
