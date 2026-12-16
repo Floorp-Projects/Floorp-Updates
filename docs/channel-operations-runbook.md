@@ -35,3 +35,29 @@
 ## リハーサル
 
 通常の公開を起点に、古い upstream pin、届かない heartbeat、通常と緊急の待機時間超過、公開済み hold、誤った deployment ID での再開、照合済みの再開を fixture で順に確認する。各結果について、拾った兆候、渡す担当、根拠、解消後の状態を release log の演習欄に残す。実際の運用閾値、当番と連絡先、監視の定期実行、hold と再開の権限は本番接続前に承認する。
+
+## Daylight・Starlight の通常配布候補
+
+対象は配布判断のみ。Stable の同期、署名、更新器、配布周期は変更しない。
+前回の配布成功日を UTC で記録し、失敗、再試行、開発ビルドでは起算日を動かさない。
+
+- Daylight は前回から14日以上。Firefox Beta の同一メジャー内の Beta 番号・パッチ差分だけでは Runtime pin を進めず、配布も見送る。新メジャーへの追従は firefox-major、独自の変更は daylight-change として差分を確認する。単に期日が来ても配布しない。
+- Starlight は翌月の同日以降（同日がなければ月末）。FeatureHost の検証対象と受け入れ結果が揃った場合だけ featurehost-ready を指定する。未準備ならその月は見送る。
+- セキュリティ修正は security として直ちに担当者へ回す。通常周期を待たずに緊急対応を検討し、自動承認はしない。
+
+Windows の署名依頼前に組織の Quotas で最新の残量と期限を確認する。
+Stable の残期間の通常リリース、再試行、緊急修正に必要な容量と署名数を予約し、未計上の依頼分も差し引く。
+残量は切り捨て、見積もりは切り上げる（1 MB = 1,000,000 bytes）。
+次は架空の値を使った判定例。初回だけ --last の代わりに --first を使う。
+
+```sh
+python3 scripts/preview_cadence.py daylight 2026-12-15 --last 2026-12-01 \
+  --change daylight-change --remaining-mb 30000 --remaining-signatures 40000 \
+  --reserve-mb 20000 --reserve-signatures 2000
+```
+
+既定の298 MB・24署名は Stable 12.21.5 の Windows x64 成果物からの概算。
+実際の候補に応じて --size-mb と --signatures を指定し、初回署名後は管理画面の増分と照合する。
+hold（終了値1）や入力エラーでは進めない。review（終了値0）は審査候補に限る。
+このツールは申告した差分と残量を使うオフライン判定で、配布停止、出所確認、実機検証を代替しない。
+正式署名と初回配信はそれぞれ直前に責任者へ確認する。
