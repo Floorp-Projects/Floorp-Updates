@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <updates>
-    <update type="minor" displayVersion="162.0@12.21.5" appVersion="162.0" platformVersion="162.0" buildID="20261208175451" appVersion2="12.21.5" buildID2="01a258ff-b5f3-740c-9d96-6d409e42837b" detailsURL="https://blog.floorp.app/categories/release/">
-        <patch type="complete" URL="https://github.com/Floorp-Projects/Floorp/releases/download/v12.21.5/floorp-windows-x86_64-full.mar" hashFunction="sha512" hashValue="e77a406a169521aeb009aa7cd9b45485d9465b1805671450c425289023796992be74c68ae06ea40502dc157121e767d0ae0f177c30bb8646baca05c644d101ca" size="133852752"/>
+    <update type="minor" displayVersion="162.0.1@12.21.6" appVersion="162.0.1" platformVersion="162.0.1" buildID="20261216170733" appVersion2="12.21.6" buildID2="01a2826c-7190-70fd-bc89-e01f368a7c9b" detailsURL="https://blog.floorp.app/categories/release/">
+        <patch type="complete" URL="https://github.com/Floorp-Projects/Floorp/releases/download/v12.21.6/floorp-windows-x86_64-full.mar" hashFunction="sha512" hashValue="3cfa7043692a5ea9db0cace34504d636f345797f0cd04e66abd18d28a91121a8093c400d0321127f1eba359c152407bb4e0a5aa066674be6bd977c76d3bb8386" size="133961440"/>
     </update>
 </updates>
