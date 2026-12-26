@@ -10,6 +10,7 @@ export const RELEASE_FEED_SCHEMA = "floorp-daylight-release-feed-v1";
 export const UPDATE_FEED_SCHEMA = "floorp-daylight-update-feed-v1";
 export const FEED_ASSET = "daylight-update-feed.json";
 export const MAX_FEED_BYTES = 64 * 1024;
+export const MAX_MAR_ASSET_BYTES = 512 * 1024 * 1024;
 export const PRODUCER_REPOSITORY_ID = 437505831;
 export const UPDATES_REPOSITORY_ID = "576863343";
 export const PRODUCER_WORKFLOW_ID = 461347241;
@@ -151,7 +152,7 @@ interface NodeCryptoHash {
 }
 
 const nodeCrypto = globalThis.process.getBuiltinModule("node:crypto") as {
-  createHash(algorithm: "sha256"): NodeCryptoHash;
+  createHash(algorithm: "sha256" | "sha512"): NodeCryptoHash;
 };
 
 export function sha256(data: string | Uint8Array): string {
@@ -536,6 +537,8 @@ export interface ReleaseAssetSummary {
   size: number;
   digest: string;
   state: string;
+  url: string;
+  browser_download_url: string;
 }
 
 export interface ReleaseSummary {
@@ -551,16 +554,29 @@ export interface ReleaseSummary {
 
 function readAsset(value: unknown): ReleaseAssetSummary {
   const row = record(value, "release asset");
+  const id = positiveInteger(row.id, "release asset id");
   const digest = stringValue(
     row.digest,
     `release asset ${String(row.name)} digest`,
   );
+  const url = stringValue(row.url, "release asset API URL");
+  if (
+    url !==
+      `https://api.github.com/repos/Floorp-Projects/Floorp/releases/assets/${id}`
+  ) {
+    fail("release asset API asset URL differs from the validated asset id");
+  }
   return {
-    id: positiveInteger(row.id, "release asset id"),
+    id,
     name: stringValue(row.name, "release asset name"),
     size: positiveInteger(row.size, `release asset ${String(row.name)} size`),
     digest,
     state: stringValue(row.state, `release asset ${String(row.name)} state`),
+    url,
+    browser_download_url: stringValue(
+      row.browser_download_url,
+      "release asset browser asset URL",
+    ),
   };
 }
 
@@ -569,9 +585,21 @@ function readRelease(value: unknown): ReleaseSummary {
   if (!Array.isArray(row.assets)) {
     fail("Daylight release assets must be an array");
   }
+  const tagName = stringValue(row.tag_name, "Daylight release tag");
+  const assets = row.assets.map(readAsset);
+  for (const item of assets) {
+    if (
+      item.browser_download_url !==
+        `https://github.com/Floorp-Projects/Floorp/releases/download/${tagName}/${item.name}`
+    ) {
+      fail(
+        "release asset browser asset URL differs from the validated release",
+      );
+    }
+  }
   return {
     id: positiveInteger(row.id, "Daylight release id"),
-    tag_name: stringValue(row.tag_name, "Daylight release tag"),
+    tag_name: tagName,
     draft: booleanValue(row.draft, "Daylight release draft flag"),
     prerelease: booleanValue(
       row.prerelease,
@@ -586,7 +614,7 @@ function readRelease(value: unknown): ReleaseSummary {
       row.published_at,
       "Daylight release publication time",
     ),
-    assets: row.assets.map(readAsset),
+    assets,
   };
 }
 
@@ -601,8 +629,11 @@ export type AssetInventory =
 export function classifyReleaseAssets(value: unknown): AssetInventory {
   const release = readRelease(value);
   const assets: Record<string, ReleaseAssetSummary> = {};
+  const assetIds = new Set<number>();
   for (const item of release.assets) {
     if (assets[item.name]) fail("duplicate release asset name");
+    if (assetIds.has(item.id)) fail("duplicate release asset id");
+    assetIds.add(item.id);
     if (item.state !== "uploaded" || !SHA256_PATTERN.test(item.digest)) {
       fail(`release asset ${item.name} is incomplete or malformed`);
     }
@@ -879,6 +910,200 @@ export function validateCandidateBundle(
     version: release.tag_name.slice(1),
     withinRecoveryWindow: age >= 0 && age <= 24 * 60 * 60 * 1000,
   };
+}
+
+export interface MarAssetExpectation {
+  id: number;
+  name: string;
+  size: number;
+  sha256: string;
+  sha512: string;
+  url: string;
+  endpoints: string[];
+}
+
+export function requiredMarAssets(
+  candidate: VerifiedCandidate,
+): MarAssetExpectation[] {
+  const byAsset = new Map<string, MarAssetExpectation>();
+  for (const endpoint of DAYLIGHT_ENDPOINTS) {
+    const entry = candidate.feed.update_feed.endpoints[endpoint];
+    if (!entry) fail(`missing validated endpoint ${endpoint}`);
+    const offer = parseOffer(entry.xml, `endpoint ${endpoint}`);
+    if (!/^[0-9a-f]{128}$/u.test(offer.patchHash)) {
+      fail(`endpoint ${endpoint} has an invalid MAR SHA-512`);
+    }
+    const releaseAsset = candidate.release.assets.find((asset) =>
+      asset.name === entry.asset
+    );
+    const inventory = candidate.feed.files[entry.asset];
+    if (
+      !releaseAsset || !inventory ||
+      releaseAsset.size !== inventory[0] ||
+      releaseAsset.digest !== inventory[1]
+    ) {
+      fail(`validated release inventory is inconsistent for ${entry.asset}`);
+    }
+    const patchSize = Number(offer.patchSize);
+    if (!Number.isSafeInteger(patchSize) || patchSize !== releaseAsset.size) {
+      fail(`XML patch size is inconsistent for ${entry.asset}`);
+    }
+    const existing = byAsset.get(entry.asset);
+    if (existing) {
+      if (
+        existing.id !== releaseAsset.id ||
+        existing.size !== releaseAsset.size ||
+        existing.sha256 !== releaseAsset.digest ||
+        existing.sha512 !== offer.patchHash
+      ) {
+        fail(`conflicting endpoint MAR expectations for ${entry.asset}`);
+      }
+      existing.endpoints.push(endpoint);
+    } else {
+      byAsset.set(entry.asset, {
+        id: releaseAsset.id,
+        name: entry.asset,
+        size: releaseAsset.size,
+        sha256: releaseAsset.digest,
+        sha512: offer.patchHash,
+        url: releaseAsset.url,
+        endpoints: [endpoint],
+      });
+    }
+  }
+  const ordered: MarAssetExpectation[] = [];
+  for (const target of Object.values(TARGETS)) {
+    const row = byAsset.get(target.asset);
+    if (!row) fail(`missing MAR expectation for ${target.asset}`);
+    ordered.push(row);
+  }
+  if (ordered.length !== byAsset.size) {
+    fail("unexpected MAR asset in validated endpoint inventory");
+  }
+  if (new Set(ordered.map((row) => row.id)).size !== ordered.length) {
+    fail("duplicate release asset id in MAR verification inventory");
+  }
+  const covered = ordered.flatMap((row) => row.endpoints).sort();
+  if (
+    covered.length !== DAYLIGHT_ENDPOINTS.length ||
+    covered.some((endpoint, index) =>
+      endpoint !== [...DAYLIGHT_ENDPOINTS].sort()[index]
+    )
+  ) {
+    fail(
+      "MAR verification inventory does not cover exactly the supported routes",
+    );
+  }
+  return ordered;
+}
+
+export type MarAssetStreamer = (path: string) => Promise<Response>;
+
+export async function verifyMarAssets(
+  expectations: readonly MarAssetExpectation[],
+  stream: MarAssetStreamer,
+): Promise<void> {
+  for (const expectation of expectations) {
+    if (
+      !Number.isSafeInteger(expectation.size) || expectation.size < 1 ||
+      expectation.size > MAX_MAR_ASSET_BYTES
+    ) {
+      fail(`immutable MAR asset ${expectation.name} exceeded the size bound`);
+    }
+    const expectedUrl =
+      `https://api.github.com/repos/Floorp-Projects/Floorp/releases/assets/${expectation.id}`;
+    if (expectation.url !== expectedUrl) {
+      fail(
+        `immutable MAR asset ${expectation.name} asset URL differs from the validated inventory`,
+      );
+    }
+    let response: Response;
+    try {
+      response = await stream(
+        expectation.url.slice(
+          "https://api.github.com/repos/Floorp-Projects/Floorp/".length,
+        ),
+      );
+    } catch (error) {
+      if (error instanceof ValidationError) throw error;
+      fail(`immutable MAR asset ${expectation.name} download failed`);
+    }
+    try {
+      if (response.status !== 200) {
+        fail(
+          `immutable MAR asset ${expectation.name} download returned HTTP ${response.status}`,
+        );
+      }
+      const declaredText = response.headers.get("content-length");
+      if (declaredText !== null) {
+        const declared = Number(declaredText);
+        if (
+          !Number.isSafeInteger(declared) || declared < 0 ||
+          declared > expectation.size
+        ) {
+          fail(
+            `immutable MAR asset ${expectation.name} exceeded the size bound`,
+          );
+        }
+      }
+      if (!response.body) {
+        fail(`immutable MAR asset ${expectation.name} had no response body`);
+      }
+      const reader = response.body.getReader();
+      const sha256Hash = nodeCrypto.createHash("sha256");
+      const sha512Hash = nodeCrypto.createHash("sha512");
+      let length = 0;
+      let finished = false;
+      try {
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          length += value.length;
+          if (length > expectation.size) {
+            fail(
+              `immutable MAR asset ${expectation.name} exceeded the expected size`,
+            );
+          }
+          sha256Hash.update(value);
+          sha512Hash.update(value);
+        }
+        finished = true;
+      } finally {
+        if (!finished) {
+          await reader.cancel().catch(() => undefined);
+        }
+      }
+      if (length !== expectation.size) {
+        fail(
+          `immutable MAR asset ${expectation.name} size differs from the validated release asset`,
+        );
+      }
+      if (`sha256:${sha256Hash.digest("hex")}` !== expectation.sha256) {
+        fail(
+          `immutable MAR asset ${expectation.name} SHA-256 differs from the validated release asset`,
+        );
+      }
+      if (sha512Hash.digest("hex") !== expectation.sha512) {
+        fail(
+          `immutable MAR asset ${expectation.name} SHA-512 differs from the validated update XML`,
+        );
+      }
+    } catch (error) {
+      await cancelResponse(response);
+      if (error instanceof ValidationError) throw error;
+      fail(`immutable MAR asset ${expectation.name} download failed`);
+    }
+  }
+}
+
+async function verifyCandidateMarAssets(
+  candidate: VerifiedCandidate,
+  producer: GitHubReader,
+): Promise<void> {
+  if (!producer.stream) {
+    fail("producer reader does not support bounded MAR asset streaming");
+  }
+  await verifyMarAssets(requiredMarAssets(candidate), producer.stream);
 }
 
 function bytesEqual(left: Uint8Array, right: Uint8Array): boolean {
@@ -1343,6 +1568,7 @@ export function nativeQualificationApproved(value: string): boolean {
 export interface GitHubReader {
   json(path: string): Promise<unknown>;
   bytes(path: string): Promise<Uint8Array>;
+  stream?(path: string): Promise<Response>;
 }
 
 async function limitedBody(
@@ -1377,6 +1603,40 @@ async function limitedBody(
   return body;
 }
 
+const ASSET_DOWNLOAD_HOSTS = new Set([
+  "api.github.com",
+  "objects.githubusercontent.com",
+  "release-assets.githubusercontent.com",
+]);
+
+const ASSET_REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308]);
+
+async function cancelResponse(response: Response): Promise<void> {
+  await response.body?.cancel().catch(() => undefined);
+}
+
+function approvedAssetRedirect(
+  location: string | null,
+  base: string | URL,
+): URL {
+  if (location) {
+    try {
+      const target = new URL(location, base);
+      if (
+        target.protocol === "https:" &&
+        ASSET_DOWNLOAD_HOSTS.has(target.hostname) &&
+        target.username === "" && target.password === "" &&
+        (target.port === "" || target.port === "443")
+      ) {
+        return target;
+      }
+    } catch (error) {
+      if (!(error instanceof TypeError)) throw error;
+    }
+  }
+  fail("immutable MAR asset redirect target was not approved");
+}
+
 export function createGitHubReader(repo: string, token = ""): GitHubReader {
   async function requestOnce(
     path: string,
@@ -1398,6 +1658,64 @@ export function createGitHubReader(repo: string, token = ""): GitHubReader {
         signal: AbortSignal.timeout(30_000),
       },
     );
+  }
+
+  async function streamOnce(
+    path: string,
+    authenticated: boolean,
+  ): Promise<Response> {
+    const headers: Record<string, string> = {
+      "accept": "application/octet-stream",
+      "user-agent": "floorp-daylight-update-importer/1.0",
+      "x-github-api-version": "2026-03-10",
+    };
+    if (authenticated) headers.authorization = `Bearer ${token}`;
+    return await fetch(
+      `https://api.github.com/repos/${repo}/${path}`,
+      {
+        headers,
+        redirect: "manual",
+        signal: AbortSignal.timeout(300_000),
+      },
+    );
+  }
+
+  async function requestStream(path: string): Promise<Response> {
+    const apiUrl = `https://api.github.com/repos/${repo}/${path}`;
+    let response = await streamOnce(path, token !== "");
+    if (
+      response.status !== 200 && token &&
+      [401, 403, 404].includes(response.status)
+    ) {
+      await cancelResponse(response);
+      response = await streamOnce(path, false);
+    }
+    let current: string | URL = apiUrl;
+    for (let redirects = 0; ASSET_REDIRECT_STATUSES.has(response.status);) {
+      if (redirects >= 3) {
+        await cancelResponse(response);
+        fail("immutable MAR asset download exceeded the redirect bound");
+      }
+      redirects += 1;
+      const location = response.headers.get("location");
+      await cancelResponse(response);
+      const target = approvedAssetRedirect(location, current);
+      current = target;
+      response = await fetch(target, {
+        headers: {
+          "accept": "application/octet-stream",
+          "user-agent": "floorp-daylight-update-importer/1.0",
+        },
+        redirect: "manual",
+        signal: AbortSignal.timeout(300_000),
+      });
+    }
+    if (response.status !== 200) {
+      const status = response.status;
+      await cancelResponse(response);
+      fail(`immutable MAR asset download returned HTTP ${status}`);
+    }
+    return response;
   }
 
   async function request(path: string, octet: boolean): Promise<Uint8Array> {
@@ -1431,6 +1749,9 @@ export function createGitHubReader(repo: string, token = ""): GitHubReader {
     },
     bytes(path) {
       return request(path, true);
+    },
+    stream(path) {
+      return requestStream(path);
     },
   };
 }
@@ -1643,13 +1964,24 @@ async function emitOutputs(
   await Deno.writeTextFile(path, lines, { append: true });
 }
 
-function triggerFromEnvironment(): TriggerInput {
+function triggerFromEnvironment(
+  env: (name: string) => string | undefined = (name) => Deno.env.get(name),
+): TriggerInput {
   return {
-    repositoryId: Deno.env.get("GITHUB_REPOSITORY_ID") ?? "",
-    eventName: Deno.env.get("GITHUB_EVENT_NAME") ?? "",
-    ref: Deno.env.get("GITHUB_REF") ?? "",
-    runAttempt: Number(Deno.env.get("GITHUB_RUN_ATTEMPT") ?? "0"),
+    repositoryId: env("GITHUB_REPOSITORY_ID") ?? "",
+    eventName: env("GITHUB_EVENT_NAME") ?? "",
+    ref: env("GITHUB_REF") ?? "",
+    runAttempt: Number(env("GITHUB_RUN_ATTEMPT") ?? "0"),
   };
+}
+
+export interface ImportDependencies {
+  env?: (name: string) => string | undefined;
+  producer?: GitHubReader;
+  updates?: GitHubReader;
+  now?: Date;
+  publicFetcher?: PublicFetcher;
+  publicSleeper?: (ms: number) => Promise<void>;
 }
 
 export interface ImportResult {
@@ -1662,15 +1994,19 @@ export interface ImportResult {
   reason: string;
 }
 
-export async function importDaylight(root: string): Promise<ImportResult> {
-  if (!daylightTriggerAllowed(triggerFromEnvironment())) {
+export async function importDaylight(
+  root: string,
+  dependencies: ImportDependencies = {},
+): Promise<ImportResult> {
+  const env = dependencies.env ?? ((name: string) => Deno.env.get(name));
+  if (!daylightTriggerAllowed(triggerFromEnvironment(env))) {
     fail(
       "Daylight import is limited to main schedule or workflow_dispatch wake-ups in Floorp-Updates",
     );
   }
   if (
     !nativeQualificationApproved(
-      Deno.env.get("DAYLIGHT_UPDATE_NATIVE_QUALIFICATION") ?? "",
+      env("DAYLIGHT_UPDATE_NATIVE_QUALIFICATION") ?? "",
     )
   ) {
     const currentSha = (await git(root, ["rev-parse", "HEAD"])).stdout;
@@ -1685,9 +2021,11 @@ export async function importDaylight(root: string): Promise<ImportResult> {
         "native positive version-to-version and cross-channel negative qualification has not enabled Daylight update publication",
     };
   }
-  const token = Deno.env.get("GITHUB_TOKEN") ?? "";
-  const producer = createGitHubReader("Floorp-Projects/Floorp", token);
-  const updates = createGitHubReader("Floorp-Projects/Floorp-Updates", token);
+  const token = env("GITHUB_TOKEN") ?? "";
+  const producer = dependencies.producer ??
+    createGitHubReader("Floorp-Projects/Floorp", token);
+  const updates = dependencies.updates ??
+    createGitHubReader("Floorp-Projects/Floorp-Updates", token);
   const stable = await activeStableWorkflows(updates);
   const currentSha = (await git(root, ["rev-parse", "HEAD"])).stdout;
   const remote =
@@ -1708,7 +2046,7 @@ export async function importDaylight(root: string): Promise<ImportResult> {
     };
   }
 
-  const discovery = await discoverDaylightOffer(producer);
+  const discovery = await discoverDaylightOffer(producer, dependencies.now);
   if (discovery.kind !== "offer") {
     return {
       status: discovery.kind === "legacy"
@@ -1745,7 +2083,24 @@ export async function importDaylight(root: string): Promise<ImportResult> {
   }
   let updated = false;
   let deploymentSha = currentSha;
+  let marVerified = false;
   if (writes.length) {
+    const stableBeforeVerification = await activeStableWorkflows(updates);
+    if (stableBeforeVerification.length) {
+      return {
+        status: "stable-priority",
+        offer: true,
+        tag: discovery.candidate.tag,
+        updated: false,
+        deploy_needed: false,
+        deployment_sha: currentSha,
+        reason: `Stable writer became active before the Daylight write: ${
+          stableBeforeVerification.sort().join(",")
+        }`,
+      };
+    }
+    await verifyCandidateMarAssets(discovery.candidate, producer);
+    marVerified = true;
     const stableNow = await activeStableWorkflows(updates);
     if (stableNow.length) {
       return {
@@ -1778,6 +2133,12 @@ export async function importDaylight(root: string): Promise<ImportResult> {
       tag: discovery.candidate.tag,
       attempts: 2,
       delayMs: 1_000,
+      ...(dependencies.publicFetcher
+        ? { fetcher: dependencies.publicFetcher }
+        : {}),
+      ...(dependencies.publicSleeper
+        ? { sleeper: dependencies.publicSleeper }
+        : {}),
     });
     publicCurrent = true;
   } catch (error) {
@@ -1785,6 +2146,40 @@ export async function importDaylight(root: string): Promise<ImportResult> {
       !(error instanceof ValidationError) ||
       !error.message.includes("did not converge")
     ) throw error;
+  }
+  if (!updated && !publicCurrent) {
+    const stableBeforeRecovery = await activeStableWorkflows(updates);
+    if (stableBeforeRecovery.length) {
+      return {
+        status: "stable-priority",
+        offer: true,
+        tag: discovery.candidate.tag,
+        updated: false,
+        deploy_needed: false,
+        deployment_sha: currentSha,
+        reason: `Stable writer became active before stale Daylight recovery: ${
+          stableBeforeRecovery.sort().join(",")
+        }`,
+      };
+    }
+    if (!marVerified) {
+      await verifyCandidateMarAssets(discovery.candidate, producer);
+      marVerified = true;
+    }
+    const stableAfterRecovery = await activeStableWorkflows(updates);
+    if (stableAfterRecovery.length) {
+      return {
+        status: "stable-priority",
+        offer: true,
+        tag: discovery.candidate.tag,
+        updated: false,
+        deploy_needed: false,
+        deployment_sha: currentSha,
+        reason: `Stable writer became active before stale Daylight recovery: ${
+          stableAfterRecovery.sort().join(",")
+        }`,
+      };
+    }
   }
   const deployNeeded = updated || !publicCurrent;
   return {
