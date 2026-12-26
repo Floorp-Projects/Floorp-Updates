@@ -4,6 +4,16 @@ on:
   push:
     branches:
       - main
+  workflow_call:
+    inputs:
+      deployment-sha:
+        type: string
+        required: true
+    secrets:
+      CLOUDFLARE_API_TOKEN:
+        required: true
+      CLOUDFLARE_ACCOUNT_ID:
+        required: true
 
 permissions:
   contents: read
@@ -14,23 +24,65 @@ concurrency:
 
 jobs:
   deploy:
-    if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+    if: >-
+      github.repository_id == '576863343' &&
+      github.repository == 'Floorp-Projects/Floorp-Updates' &&
+      github.ref == 'refs/heads/main' &&
+      (
+        (
+          github.event_name == 'push' &&
+          github.workflow_ref == 'Floorp-Projects/Floorp-Updates/.github/workflows/upload-cfp.yml@refs/heads/main'
+        ) ||
+        (
+          github.event_name != 'push' &&
+          github.workflow_ref == 'Floorp-Projects/Floorp-Updates/.github/workflows/daylight-updates.yml@refs/heads/main'
+        )
+      )
     runs-on: ubuntu-latest
     name: Deploy to Cloudflare Pages
     steps:
+      - name: Validate caller and exact deployment SHA
+        id: identity
+        shell: bash
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          EVENT_SHA: ${{ github.sha }}
+          INPUT_SHA: ${{ inputs.deployment-sha }}
+          CALLER_REF: ${{ github.workflow_ref }}
+          REPOSITORY: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          UPLOAD_REF='Floorp-Projects/Floorp-Updates/.github/workflows/upload-cfp.yml@refs/heads/main'
+          DAYLIGHT_REF='Floorp-Projects/Floorp-Updates/.github/workflows/daylight-updates.yml@refs/heads/main'
+          [[ "$REPOSITORY" == 'Floorp-Projects/Floorp-Updates' ]]
+          if [[ "$EVENT_NAME" == 'push' ]]; then
+            [[ -z "$INPUT_SHA" ]]
+            [[ "$CALLER_REF" == "$UPLOAD_REF" ]]
+            [[ "$EVENT_SHA" =~ ^[0-9a-f]{40}$ ]]
+            EXPECTED_SHA="$EVENT_SHA"
+          else
+            [[ "$EVENT_NAME" == 'schedule' || "$EVENT_NAME" == 'workflow_dispatch' || "$EVENT_NAME" == 'workflow_call' ]]
+            [[ "$CALLER_REF" == "$DAYLIGHT_REF" ]]
+            [[ "$INPUT_SHA" =~ ^[0-9a-f]{40}$ ]]
+            EXPECTED_SHA="$INPUT_SHA"
+          fi
+          echo "deployment_sha=$EXPECTED_SHA" >> "$GITHUB_OUTPUT"
+
       - name: Checkout
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           fetch-depth: 1
-          ref: ${{ github.sha }}
+          ref: ${{ steps.identity.outputs.deployment_sha }}
 
       - name: Verify exact deployment commit
         shell: bash
+        env:
+          EXPECTED_SHA: ${{ steps.identity.outputs.deployment_sha }}
         run: |
           set -euo pipefail
           CHECKED_OUT_SHA=$(git rev-parse HEAD)
-          if [[ "$CHECKED_OUT_SHA" != "$GITHUB_SHA" ]]; then
-            echo "Expected checkout $GITHUB_SHA, got $CHECKED_OUT_SHA" >&2
+          if [[ "$CHECKED_OUT_SHA" != "$EXPECTED_SHA" ]]; then
+            echo "Expected checkout $EXPECTED_SHA, got $CHECKED_OUT_SHA" >&2
             exit 1
           fi
 
@@ -41,11 +93,13 @@ jobs:
 
       - name: Verify commit is still latest main
         shell: bash
+        env:
+          EXPECTED_SHA: ${{ steps.identity.outputs.deployment_sha }}
         run: |
           set -euo pipefail
           LATEST_MAIN_SHA=$(git ls-remote --exit-code origin refs/heads/main | awk '{print $1}')
-          if [[ "$LATEST_MAIN_SHA" != "$GITHUB_SHA" ]]; then
-            echo "Refusing stale production deploy: event SHA $GITHUB_SHA is no longer main ($LATEST_MAIN_SHA)" >&2
+          if [[ "$LATEST_MAIN_SHA" != "$EXPECTED_SHA" ]]; then
+            echo "Refusing stale production deploy: event SHA $EXPECTED_SHA is no longer main ($LATEST_MAIN_SHA)" >&2
             exit 1
           fi
 
@@ -67,4 +121,4 @@ jobs:
           apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           command: |
-            pages deploy . --project-name=floorp-updates --branch=main --commit-hash=${{ github.sha }}
+            pages deploy . --project-name=floorp-updates --branch=main --commit-hash=${{ steps.identity.outputs.deployment_sha }}

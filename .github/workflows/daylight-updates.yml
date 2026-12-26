@@ -1,0 +1,111 @@
+# SPDX-License-Identifier: MPL-2.0
+name: Import verified Daylight update feeds
+
+on:
+  workflow_dispatch: {}
+  schedule:
+    # Catch-up for a missed wake-up. The workflow-level concurrency group keeps
+    # dispatch and schedule executions non-overlapping; both are only wake-ups.
+    - cron: '43 * * * *'
+
+permissions: {}
+
+concurrency:
+  group: floorp-updates-daylight-writer
+  cancel-in-progress: false
+
+jobs:
+  offline_tests:
+    if: >-
+      github.repository_id == '576863343' &&
+      github.repository == 'Floorp-Projects/Floorp-Updates' &&
+      (github.event_name == 'workflow_dispatch' || github.event_name == 'schedule') &&
+      github.ref == 'refs/heads/main' && github.run_attempt == 1
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+          ref: ${{ github.sha }}
+      - uses: denoland/setup-deno@22d081ff2d3a40755e97629de92e3bcbfa7cf2ed # v2.0.5
+        with:
+          deno-version: v2.x
+      - name: Run deterministic offline importer tests
+        run: deno test --allow-read --allow-write --allow-run=git scripts/daylight-feed-import_test.ts
+
+  import:
+    needs: offline_tests
+    if: >-
+      github.repository_id == '576863343' &&
+      github.repository == 'Floorp-Projects/Floorp-Updates' &&
+      (github.event_name == 'workflow_dispatch' || github.event_name == 'schedule') &&
+      github.ref == 'refs/heads/main' && github.run_attempt == 1
+    environment: daylight-update-import
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      actions: read
+      contents: write
+    outputs:
+      deploy_needed: ${{ steps.import.outputs.deploy_needed }}
+      deployment_sha: ${{ steps.import.outputs.deployment_sha }}
+      tag: ${{ steps.import.outputs.tag }}
+      status: ${{ steps.import.outputs.status }}
+    steps:
+      - name: Checkout the triggering main commit with the workflow token
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 0
+          ref: ${{ github.sha }}
+          token: ${{ github.token }}
+          persist-credentials: true
+      - uses: denoland/setup-deno@22d081ff2d3a40755e97629de92e3bcbfa7cf2ed # v2.0.5
+        with:
+          deno-version: v2.x
+      - name: Discover, validate and import the newest proven Daylight offer
+        id: import
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: >-
+          deno run
+          --allow-env=GITHUB_REPOSITORY_ID,GITHUB_EVENT_NAME,GITHUB_REF,GITHUB_RUN_ATTEMPT,GITHUB_TOKEN,GITHUB_OUTPUT
+          --allow-read=. --allow-write=.,${GITHUB_OUTPUT} --allow-run=git
+          --allow-net=api.github.com,objects.githubusercontent.com,release-assets.githubusercontent.com,updates.floorp.app
+          scripts/daylight-feed-import.ts import
+
+  deploy:
+    needs: import
+    if: needs.import.outputs.deploy_needed == 'true'
+    permissions:
+      contents: read
+    uses: ./.github/workflows/upload-cfp.yml
+    with:
+      deployment-sha: ${{ needs.import.outputs.deployment_sha }}
+    secrets:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+
+  verify_public:
+    needs: [import, deploy]
+    if: needs.import.outputs.deploy_needed == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout the exact deployed commit
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+          ref: ${{ needs.import.outputs.deployment_sha }}
+      - uses: denoland/setup-deno@22d081ff2d3a40755e97629de92e3bcbfa7cf2ed # v2.0.5
+        with:
+          deno-version: v2.x
+      - name: Verify exact public endpoint hashes
+        run: >-
+          deno run --allow-read=. --allow-net=updates.floorp.app
+          scripts/daylight-feed-import.ts verify-public
+          --tag '${{ needs.import.outputs.tag }}' --attempts 48
