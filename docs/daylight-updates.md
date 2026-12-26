@@ -25,11 +25,13 @@ positive-version-to-version-cross-channel-negative-v1
 ```
 
 A repository owner must set that variable only after the real installed-product
-qualification required for the first Daylight update enablement is complete:
-positive version-to-version application and restart on every supported ABI,
-including profile preservation, plus cross-channel negative coverage showing
-Stable, Starlight, corrupted and older offers are rejected without replacement
-or launch. The macOS coverage must include both universal-binary CPUs. Linux
+qualification required for the first Daylight update enablement is complete.
+That evidence must cover separate installation, product coexistence, positive
+version-to-version application and restart with settings preserved, rollback,
+uninstall, and update stop/recovery behavior. Cross-channel negative coverage
+must show Stable, Starlight, corrupted and older inputs are rejected without
+replacement or launch. The matrix must cover Windows x86_64, Linux x86_64 and
+both macOS universal-binary CPUs before any of those ABIs is enabled. Linux
 ARM64 remains unsupported and its endpoint remains empty.
 
 This variable is an operational approval switch, not evidence and not a secret.
