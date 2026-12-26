@@ -4,20 +4,27 @@ import {
   canonicalJson,
   classifyReleaseAssets,
   commitAndPush,
+  createGitHubReader,
   DAYLIGHT_ENDPOINTS,
   daylightTriggerAllowed,
   discoverDaylightOffer,
   EMPTY_OFFER_XML,
   type GitHubReader,
+  importDaylight,
+  MAX_MAR_ASSET_BYTES,
+  nativeQualificationApproved,
   planEndpointWrites,
   porcelainZPaths,
   PRODUCT_ASSETS,
+  REQUIRED_NATIVE_QUALIFICATION,
+  requiredMarAssets,
   selectNewestDaylightRelease,
   sha256,
   UNSUPPORTED_ENDPOINT,
   validateCandidateBundle,
   validateProofMetadata,
   validateReleaseFeed,
+  verifyMarAssets,
   verifyPublicEndpoints,
 } from "./daylight-feed-import.ts";
 
@@ -68,8 +75,19 @@ function bytes(text: string): Uint8Array {
   return encoder.encode(text);
 }
 
-function sha512(data: string): string {
-  return sha256(data).slice(7).repeat(2);
+interface TestNodeHash {
+  update(data: Uint8Array): TestNodeHash;
+  digest(encoding: "hex"): string;
+}
+
+const testNodeCrypto = globalThis.process.getBuiltinModule("node:crypto") as {
+  createHash(algorithm: "sha512"): TestNodeHash;
+};
+
+function sha512(data: string | Uint8Array): string {
+  const hash = testNodeCrypto.createHash("sha512");
+  hash.update(typeof data === "string" ? bytes(data) : data);
+  return hash.digest("hex");
 }
 
 const MACHINE_VERSION = "12.21.7-daylight.2";
@@ -91,38 +109,68 @@ const MAR_BY_TARGET = {
   mac: "floorp-daylight-mac-full.mar",
 } as const;
 
-const PRODUCT_INFO = {
-  "floorp-daylight-linux-x86_64.tar.xz": 112539816,
-  "floorp-daylight-macOS-universal.dmg": 272269416,
-  "floorp-daylight-windows-x86_64.installer.exe": 112603072,
-  "floorp-daylight-linux-full.mar": 125508661,
-  "floorp-daylight-mac-full.mar": 187968987,
-  "floorp-daylight-windows-full.mar": 139505834,
-} as const;
+const PRODUCT_PAYLOADS: Record<string, Uint8Array> = {
+  "floorp-daylight-linux-x86_64.tar.xz": bytes(
+    "inert linux x86_64 product fixture\n",
+  ),
+  "floorp-daylight-macOS-universal.dmg": bytes(
+    "inert macOS universal product fixture\n",
+  ),
+  "floorp-daylight-windows-x86_64.installer.exe": bytes(
+    "inert windows x86_64 product fixture\n",
+  ),
+  "floorp-daylight-linux-full.mar": bytes(
+    "inert linux full mar fixture bytes\n",
+  ),
+  "floorp-daylight-mac-full.mar": bytes(
+    "inert mac universal full mar fixture bytes\n",
+  ),
+  "floorp-daylight-windows-full.mar": bytes(
+    "inert windows full mar fixture bytes\n",
+  ),
+};
+
+const PRODUCT_ASSET_IDS: Record<string, number> = {
+  "floorp-daylight-linux-x86_64.tar.xz": 7101,
+  "floorp-daylight-macOS-universal.dmg": 7102,
+  "floorp-daylight-windows-x86_64.installer.exe": 7103,
+  "floorp-daylight-linux-full.mar": 7201,
+  "floorp-daylight-mac-full.mar": 7202,
+  "floorp-daylight-windows-full.mar": 7203,
+};
+
+function productPayload(name: string): Uint8Array {
+  return PRODUCT_PAYLOADS[name] ?? bytes(`inert ${name} fixture\n`);
+}
 
 function productDigest(name: string): string {
-  return sha256(`product:${name}`);
+  return sha256(productPayload(name));
 }
 
 function endpointXml(
   target: keyof typeof MAR_BY_TARGET,
   version = MACHINE_VERSION,
   buildId = BUILD_ID,
+  gecko = GECKO,
 ): string {
   const asset = MAR_BY_TARGET[target];
-  const size = PRODUCT_INFO[asset as keyof typeof PRODUCT_INFO];
-  const hash = sha512(`${version}:${asset}`);
+  const size = productPayload(asset).length;
+  const hash = sha512(productPayload(asset));
   const url =
     `https://github.com/Floorp-Projects/Floorp/releases/download/v${version}/${asset}`;
   return `<?xml version="1.0" encoding="UTF-8"?>\n` +
     `<updates>\n` +
-    `  <update type="minor" displayVersion="${DISPLAY}" appVersion="${GECKO}" platformVersion="${GECKO}" buildID="${buildId}" appVersion2="${version}" buildID2="${BUILD_ID_2}" detailsURL="https://github.com/Floorp-Projects/Floorp/releases/tag/v${version}">\n` +
+    `  <update type="minor" displayVersion="${DISPLAY}" appVersion="${gecko}" platformVersion="${gecko}" buildID="${buildId}" appVersion2="${version}" buildID2="${BUILD_ID_2}" detailsURL="https://github.com/Floorp-Projects/Floorp/releases/tag/v${version}">\n` +
     `    <patch type="complete" URL="${url}" size="${size}" hashFunction="sha512" hashValue="${hash}"/>\n` +
     `  </update>\n` +
     `</updates>\n`;
 }
 
-function updateFeedFixture(version = MACHINE_VERSION, buildId = BUILD_ID) {
+function updateFeedFixture(
+  version = MACHINE_VERSION,
+  buildId = BUILD_ID,
+  gecko = GECKO,
+) {
   const endpoints = Object.fromEntries(
     [
       ["browser/daylight/Linux/x86_64/update.xml", "linux"],
@@ -134,6 +182,7 @@ function updateFeedFixture(version = MACHINE_VERSION, buildId = BUILD_ID) {
         target as keyof typeof MAR_BY_TARGET,
         version,
         buildId,
+        gecko,
       );
       return [path, {
         target,
@@ -152,25 +201,30 @@ function updateFeedFixture(version = MACHINE_VERSION, buildId = BUILD_ID) {
   };
 }
 
-function releaseFeedFixture(version = MACHINE_VERSION, buildId = BUILD_ID) {
+function releaseFeedFixture(
+  version = MACHINE_VERSION,
+  buildId = BUILD_ID,
+  gecko = GECKO,
+) {
   return {
     schema: "floorp-daylight-release-feed-v1",
     release: RELEASE_ID,
     commit: RELEASE_COMMIT,
     files: Object.fromEntries(
-      Object.entries(PRODUCT_INFO).map((
-        [name, size],
-      ) => [name, [size, productDigest(name)]]),
+      PRODUCT_ASSETS.map((
+        name,
+      ) => [name, [productPayload(name).length, productDigest(name)]]),
     ),
-    update_feed: updateFeedFixture(version, buildId),
+    update_feed: updateFeedFixture(version, buildId, gecko),
   };
 }
 
 function exactFeedBytes(
   version = MACHINE_VERSION,
   buildId = BUILD_ID,
+  gecko = GECKO,
 ): Uint8Array {
-  const canonical = canonicalJson(releaseFeedFixture(version, buildId));
+  const canonical = canonicalJson(releaseFeedFixture(version, buildId, gecko));
   assert(!canonical.endsWith("\n"));
   return bytes(canonical);
 }
@@ -179,7 +233,7 @@ function asset(
   name: string,
   size: number,
   digest = productDigest(name),
-  id = 7000 + name.length,
+  id = PRODUCT_ASSET_IDS[name] ?? 7000 + name.length,
 ) {
   return {
     id,
@@ -198,18 +252,26 @@ function releaseFixture(
   withFeed = true,
   overrides: Record<string, unknown> = {},
 ) {
-  const assets = Object.entries(PRODUCT_INFO).map(([name, size]) =>
-    asset(name, size)
+  const tagName = typeof overrides.tag_name === "string"
+    ? overrides.tag_name
+    : TAG;
+  const forTag = (assetRow: ReturnType<typeof asset>) => ({
+    ...assetRow,
+    browser_download_url:
+      `https://github.com/Floorp-Projects/Floorp/releases/download/${tagName}/${assetRow.name}`,
+  });
+  const assets = PRODUCT_ASSETS.map((name) =>
+    forTag(asset(name, productPayload(name).length))
   );
   if (withFeed) {
     const feedBytes = exactFeedBytes();
     assets.push(
-      asset(
+      forTag(asset(
         "daylight-update-feed.json",
         feedBytes.length,
         sha256(feedBytes),
         7999,
-      ),
+      )),
     );
   }
   return {
@@ -287,7 +349,178 @@ function plannedFiles(feed: ReturnType<typeof validateReleaseFeed>) {
   return files;
 }
 
-Deno.test("sha256 implementation uses the standard test vectors", () => {
+function chunkedResponse(data: Uint8Array, chunkSize = 5): Response {
+  let offset = 0;
+  const stream = new ReadableStream<Uint8Array>({
+    pull(controller) {
+      if (offset >= data.length) {
+        controller.close();
+        return;
+      }
+      const end = Math.min(offset + chunkSize, data.length);
+      controller.enqueue(data.slice(offset, end));
+      offset = end;
+    },
+  });
+  return new Response(stream, {
+    status: 200,
+    headers: { "content-length": String(data.length) },
+  });
+}
+
+function controlledProducer(options: {
+  feedBytes?: Uint8Array;
+  proof?: boolean;
+  payloadOverrides?: Record<string, Uint8Array>;
+  networkErrorFor?: string;
+} = {}) {
+  const feedBytes = options.feedBytes ?? exactFeedBytes();
+  const release = releaseFixture();
+  const { artifact, run } = proofFixture(feedBytes);
+  const artifacts = options.proof === false ? [] : [artifact];
+  const routes: Record<string, unknown> = {
+    "releases/latest": { id: 999 },
+    "releases?per_page=100&page=1": [release],
+    [`releases/${RELEASE_ID}`]: release,
+    [`actions/artifacts?name=daylight-feed-proof-v1-${RELEASE_ID}.json&per_page=100`]:
+      { total_count: artifacts.length, artifacts },
+    [`actions/artifacts/${artifact.id}`]: artifact,
+    [`actions/runs/${RUN_ID}`]: run,
+    "branches/main": { protected: true, commit: { sha: MAIN_COMMIT } },
+    [`compare/${RELEASE_COMMIT}...${MAIN_COMMIT}`]: { status: "ahead" },
+    [`compare/${RUN_COMMIT}...${MAIN_COMMIT}`]: { status: "identical" },
+  };
+  const streamCalls: string[] = [];
+  const reader: GitHubReader = {
+    json(path) {
+      assert(path in routes, `unexpected metadata read ${path}`);
+      const value = routes[path];
+      assert(!(value instanceof Uint8Array));
+      return Promise.resolve(value);
+    },
+    bytes(path) {
+      assertEquals(path, "releases/assets/7999");
+      return Promise.resolve(feedBytes);
+    },
+    stream(path) {
+      streamCalls.push(path);
+      const row = release.assets.find((assetRow) =>
+        `releases/assets/${assetRow.id}` === path
+      );
+      assert(row, `unexpected asset stream ${path}`);
+      if (options.networkErrorFor === row.name) {
+        return Promise.reject(new Error("controlled network failure"));
+      }
+      const payload = options.payloadOverrides?.[row.name] ??
+        productPayload(row.name);
+      return Promise.resolve(chunkedResponse(payload, 3));
+    },
+  };
+  return { reader, streamCalls, feedBytes, release };
+}
+
+function controlledUpdates(options: {
+  active?: boolean;
+  activateAfterQueries?: number;
+} = {}) {
+  let queries = 0;
+  const activateAfter = options.activateAfterQueries ?? Infinity;
+  const reader: GitHubReader = {
+    json(path) {
+      assert(path.startsWith("actions/runs?status="));
+      queries += 1;
+      const active = options.active === true || queries > activateAfter;
+      const workflowRuns = active
+        ? [{
+          path: ".github/workflows/update-stable-updatexml-files-v2.yml",
+          status: "in_progress",
+        }]
+        : [];
+      return Promise.resolve({
+        total_count: workflowRuns.length,
+        workflow_runs: workflowRuns,
+      });
+    },
+    bytes() {
+      return Promise.reject(new Error("unexpected updates byte read"));
+    },
+  };
+  return {
+    reader,
+    queryCount: () => queries,
+  };
+}
+
+function controlledImportEnv(eventName: string) {
+  const values: Record<string, string> = {
+    GITHUB_REPOSITORY_ID: "576863343",
+    GITHUB_EVENT_NAME: eventName,
+    GITHUB_REF: "refs/heads/main",
+    GITHUB_RUN_ATTEMPT: "1",
+    DAYLIGHT_UPDATE_NATIVE_QUALIFICATION: REQUIRED_NATIVE_QUALIFICATION,
+  };
+  return (name: string) => values[name];
+}
+
+function controlledPublicFetcher(
+  files: Record<string, Uint8Array>,
+  stale = false,
+) {
+  const calls: string[] = [];
+  const fetcher = (url: string) => {
+    calls.push(url);
+    if (stale) return Promise.resolve({ status: 200, body: bytes("stale") });
+    const path = new URL(url).pathname.slice(1);
+    assert(
+      files[path] instanceof Uint8Array,
+      `unexpected public fetch ${path}`,
+    );
+    return Promise.resolve({ status: 200, body: files[path] });
+  };
+  return { fetcher, calls };
+}
+
+async function makeImportRepo(files = emptyFiles()) {
+  const tmp = await Deno.makeTempDir({ prefix: "daylight-controlled-import-" });
+  try {
+    await run(
+      ["git", "init", "--bare", "--initial-branch=main", "remote.git"],
+      tmp,
+    );
+    await run(["git", "clone", "remote.git", "seed"], tmp);
+    const seed = `${tmp}/seed`;
+    await git(seed, ["config", "user.name", "fixture"]);
+    await git(seed, ["config", "user.email", "fixture@example.invalid"]);
+    await writeEndpointMap(seed, files);
+    await Deno.writeTextFile(`${seed}/README.md`, "base\n");
+    await git(seed, ["add", "README.md", "browser"]);
+    await git(seed, ["commit", "-m", "base"]);
+    await git(seed, ["push", "origin", "HEAD:main"]);
+    await run(["git", "clone", "remote.git", "work"], tmp);
+    return { tmp, remote: `${tmp}/remote.git`, work: `${tmp}/work` };
+  } catch (error) {
+    await Deno.remove(tmp, { recursive: true });
+    throw error;
+  }
+}
+
+function importDependencies(
+  eventName: string,
+  producer: ReturnType<typeof controlledProducer>,
+  updates: ReturnType<typeof controlledUpdates>,
+  fetcher: (url: string) => Promise<{ status: number; body: Uint8Array }>,
+) {
+  return {
+    env: controlledImportEnv(eventName),
+    producer: producer.reader,
+    updates: updates.reader,
+    now: new Date("2026-12-19T12:00:00Z"),
+    publicFetcher: fetcher,
+    publicSleeper: () => Promise.resolve(),
+  };
+}
+
+Deno.test("standard hash implementations use the standard test vectors", () => {
   assertEquals(
     sha256(""),
     "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
@@ -296,6 +529,14 @@ Deno.test("sha256 implementation uses the standard test vectors", () => {
     sha256("abc"),
     "sha256:ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",
   );
+  assertEquals(
+    sha512(""),
+    "cf83e1357eefb8bdf1542850d66d8007d620e4050b5715dc83f4a921d36ce9ce47d0d13c5d85f2b0ff8318d2877eec2f63b931bd47417a81a538327af927da3e",
+  );
+  assertEquals(
+    sha512("abc"),
+    "ddaf35a193617abacc417349ae20413112e6fa4e89a97ea20a9eeee64b55d39a2192992a274fc1a836ba3c23a3feebbd454d4423643ce80e2a9ac94fa54ca49f",
+  );
 });
 
 Deno.test("workflow files encode no-input wake-up, exact reusable deploy and named-secret-only forwarding", () => {
@@ -303,6 +544,9 @@ Deno.test("workflow files encode no-input wake-up, exact reusable deploy and nam
     ".github/workflows/daylight-updates.yml",
   );
   const upload = Deno.readTextFileSync(".github/workflows/upload-cfp.yml");
+  const verify = Deno.readTextFileSync(
+    ".github/workflows/verify-daylight-updates.yml",
+  );
   assert(daylight.includes("workflow_dispatch: {}"));
   assert(daylight.includes("- cron: '43 * * * *'"));
   assert(daylight.includes("github.repository_id == '576863343'"));
@@ -315,6 +559,39 @@ Deno.test("workflow files encode no-input wake-up, exact reusable deploy and nam
   );
   assertEquals(daylight.split("ref: ${{ github.sha }}").length - 1, 2);
   assert(daylight.includes("--allow-write=.,${GITHUB_OUTPUT}"));
+  assert(
+    daylight.includes(
+      "--allow-net=api.github.com,objects.githubusercontent.com,release-assets.githubusercontent.com,updates.floorp.app",
+    ),
+  );
+  assertEquals(
+    daylight.split("DAYLIGHT_UPDATE_NATIVE_QUALIFICATION").length - 1,
+    3,
+  );
+  assert(
+    daylight.includes(
+      "DAYLIGHT_UPDATE_NATIVE_QUALIFICATION: ${{ vars.DAYLIGHT_UPDATE_NATIVE_QUALIFICATION }}",
+    ),
+  );
+  assert(
+    daylight.includes(
+      "deno test --allow-read --allow-write --allow-run=git,deno scripts/daylight-feed-import_test.ts",
+    ),
+  );
+  assert(
+    verify.includes(
+      "deno test --allow-read --allow-write --allow-run=git,deno scripts/daylight-feed-import_test.ts",
+    ),
+  );
+  assertEquals(
+    ["pull_request", "push"].map((trigger) =>
+      new RegExp(
+        `  ${trigger}:\\n(?:    branches: \\[main\\]\\n)?    paths:\\n(?:      - '[^']+'\\n)*      - 'scripts/testdata/daylight-update-feed\\.json'\\n`,
+      ).test(verify)
+    ),
+    [true, true],
+    "both pull_request and push path filters must include the update feed fixture",
+  );
   assert(
     daylight.includes(
       "    permissions:\n      contents: read\n    uses: ./.github/workflows/upload-cfp.yml",
@@ -386,6 +663,81 @@ Deno.test("workflow_dispatch and schedule are equivalent wake-ups with identical
       daylightTriggerAllowed({ ...base, eventName: "schedule", ...change }),
       false,
     );
+  }
+});
+
+Deno.test("native qualification activation requires the explicit v1 approval token", () => {
+  assertEquals(
+    nativeQualificationApproved(REQUIRED_NATIVE_QUALIFICATION),
+    true,
+  );
+  for (
+    const value of [
+      "",
+      "approved",
+      "positive-version-to-version-only",
+      "positive-version-to-version-cross-channel-negative-v2",
+    ]
+  ) {
+    assertEquals(nativeQualificationApproved(value), false);
+  }
+});
+
+Deno.test("missing native qualification holds schedule and manual wake-ups before network discovery", async () => {
+  for (const eventName of ["schedule", "workflow_dispatch"]) {
+    const tmp = await Deno.makeTempDir({
+      prefix: "daylight-qualification-hold-",
+    });
+    try {
+      await run(["git", "init", "--initial-branch=main", "repo"], tmp);
+      const repo = `${tmp}/repo`;
+      await git(repo, ["config", "user.name", "fixture"]);
+      await git(repo, ["config", "user.email", "fixture@example.invalid"]);
+      await Deno.writeTextFile(`${repo}/README.md`, "base\n");
+      await git(repo, ["add", "README.md"]);
+      await git(repo, ["commit", "-m", "base"]);
+      const head = await git(repo, ["rev-parse", "HEAD"]);
+      const outputPath = `${tmp}/github-output`;
+      const output = await new Deno.Command(Deno.execPath(), {
+        args: [
+          "run",
+          "--no-config",
+          "--allow-env=GITHUB_REPOSITORY_ID,GITHUB_EVENT_NAME,GITHUB_REF,GITHUB_RUN_ATTEMPT,GITHUB_OUTPUT,DAYLIGHT_UPDATE_NATIVE_QUALIFICATION",
+          `--allow-read=.,${Deno.cwd()}/scripts/daylight-feed-import.ts`,
+          `--allow-write=.,${outputPath}`,
+          "--allow-run=git",
+          `${Deno.cwd()}/scripts/daylight-feed-import.ts`,
+          "import",
+        ],
+        cwd: repo,
+        env: {
+          GITHUB_REPOSITORY_ID: "576863343",
+          GITHUB_EVENT_NAME: eventName,
+          GITHUB_REF: "refs/heads/main",
+          GITHUB_RUN_ATTEMPT: "1",
+          GITHUB_OUTPUT: outputPath,
+          DAYLIGHT_UPDATE_NATIVE_QUALIFICATION: "",
+        },
+        stdout: "piped",
+        stderr: "piped",
+      }).output();
+      assertEquals(
+        new TextDecoder().decode(output.stderr),
+        "",
+        `unexpected stderr for ${eventName}`,
+      );
+      assertEquals(output.code, 0, `expected hold success for ${eventName}`);
+      const result = JSON.parse(new TextDecoder().decode(output.stdout));
+      assertEquals(result.status, "qualification-hold");
+      assertEquals(result.deploy_needed, false);
+      assertEquals(result.updated, false);
+      assertEquals(result.deployment_sha, head);
+      const emitted = await Deno.readTextFile(outputPath);
+      assert(emitted.includes("status=qualification-hold\n"));
+      assert(emitted.includes("deploy_needed=false\n"));
+    } finally {
+      await Deno.remove(tmp, { recursive: true });
+    }
   }
 });
 
@@ -571,6 +923,13 @@ Deno.test("newest release selection and exact asset inventory distinguish legacy
           ...older,
           tag_name: "v12.21.8-daylight.1",
           published_at: "2026-12-18T06:05:10Z",
+          assets: older.assets.map((assetRow) => ({
+            ...assetRow,
+            browser_download_url: assetRow.browser_download_url.replace(
+              older.tag_name,
+              "v12.21.8-daylight.1",
+            ),
+          })),
         },
         current,
       ], 999),
@@ -878,6 +1237,584 @@ Deno.test("discovery binds ancestry checks to the detailed immutable release and
   );
 });
 
+Deno.test("copied 4808-byte producer metadata fixture remains canonically valid", async () => {
+  const raw = await Deno.readFile(
+    "scripts/testdata/daylight-update-feed.json",
+  );
+  assertEquals(raw.length, 4808);
+  const feed = validateReleaseFeed(raw);
+  assertEquals(feed.update_feed.tag, "v12.21.6-daylight.2");
+  assertEquals(Object.keys(feed.files).sort(), [...PRODUCT_ASSETS].sort());
+  assertEquals(
+    feed.update_feed.endpoints["browser/daylight/Darwin/x86_64/update.xml"].xml,
+    feed.update_feed.endpoints["browser/daylight/Darwin/aarch64/update.xml"]
+      .xml,
+  );
+});
+
+Deno.test("MAR verification plan covers four routes through three unique immutable assets", () => {
+  const candidate = validateCandidateBundle(candidateInput());
+  const rows = requiredMarAssets(candidate);
+  assertEquals(rows.length, 3);
+  assertEquals(new Set(rows.map((row) => row.id)).size, 3);
+  assertEquals(
+    rows.map((row) => row.name).sort(),
+    [
+      "floorp-daylight-linux-full.mar",
+      "floorp-daylight-mac-full.mar",
+      "floorp-daylight-windows-full.mar",
+    ].sort(),
+  );
+  const linux = rows.find((row) =>
+    row.name === "floorp-daylight-linux-full.mar"
+  );
+  const windows = rows.find((row) =>
+    row.name === "floorp-daylight-windows-full.mar"
+  );
+  const mac = rows.find((row) => row.name === "floorp-daylight-mac-full.mar");
+  assert(linux && windows && mac);
+  assertEquals(linux.id, 7201);
+  assertEquals(windows.id, 7203);
+  assertEquals(mac.id, 7202);
+  assertEquals(linux.endpoints, ["browser/daylight/Linux/x86_64/update.xml"]);
+  assertEquals(windows.endpoints, ["browser/daylight/WINNT/x86_64/update.xml"]);
+  assertEquals(mac.endpoints, [
+    "browser/daylight/Darwin/x86_64/update.xml",
+    "browser/daylight/Darwin/aarch64/update.xml",
+  ]);
+  for (const row of rows) {
+    const payload = productPayload(row.name);
+    assertEquals(row.size, payload.length);
+    assertEquals(row.sha256, sha256(payload));
+    assertEquals(row.sha512, sha512(payload));
+    assertEquals(
+      row.url,
+      `https://api.github.com/repos/Floorp-Projects/Floorp/releases/assets/${row.id}`,
+    );
+  }
+});
+
+Deno.test("MAR streaming verification accepts bounded chunked inert bytes once per asset", async () => {
+  const rows = requiredMarAssets(validateCandidateBundle(candidateInput()));
+  const calls: string[] = [];
+  await verifyMarAssets(rows, (path) => {
+    calls.push(path);
+    const row = rows.find((item) => `releases/assets/${item.id}` === path);
+    assert(row, `unexpected MAR stream ${path}`);
+    return Promise.resolve(chunkedResponse(productPayload(row.name), 2));
+  });
+  assertEquals(
+    calls.sort(),
+    rows.map((row) => `releases/assets/${row.id}`).sort(),
+  );
+  assertEquals(calls.length, 3);
+  assertEquals(
+    calls.filter((path) => path === "releases/assets/7202").length,
+    1,
+  );
+});
+
+Deno.test("MAR streaming verification fails closed for partial oversized wrong or missing payloads", async () => {
+  const rows = requiredMarAssets(validateCandidateBundle(candidateInput()));
+  const linux = rows.find((row) =>
+    row.name === "floorp-daylight-linux-full.mar"
+  );
+  assert(linux);
+  const payload = productPayload(linux.name);
+  const verifyPayload = (body: Uint8Array, row = linux) =>
+    verifyMarAssets([row], () => Promise.resolve(chunkedResponse(body, 2)));
+
+  await assertRejects(
+    () => verifyPayload(payload.slice(0, payload.length - 1)),
+    "size",
+  );
+  await assertRejects(
+    () => verifyPayload(new Uint8Array([...payload, 0])),
+    "size",
+  );
+  const wrong = new Uint8Array(payload);
+  wrong[0] ^= 0xff;
+  await assertRejects(() => verifyPayload(wrong), "SHA-256");
+  await assertRejects(
+    () => verifyPayload(payload, { ...linux, sha512: "0".repeat(128) }),
+    "SHA-512",
+  );
+  await assertRejects(
+    () =>
+      verifyMarAssets(
+        [linux],
+        () => Promise.reject(new Error("controlled network failure")),
+      ),
+    "download failed",
+  );
+
+  const calls: string[] = [];
+  await assertRejects(
+    () =>
+      verifyMarAssets(
+        [{ ...linux, size: MAX_MAR_ASSET_BYTES + 1 }],
+        (path) => {
+          calls.push(path);
+          return Promise.resolve(chunkedResponse(payload, 2));
+        },
+      ),
+    "bound",
+  );
+  assertEquals(calls, []);
+
+  let rejectedBodyCancelled = false;
+  const rejectedBody = new ReadableStream<Uint8Array>({
+    cancel() {
+      rejectedBodyCancelled = true;
+    },
+  });
+  await assertRejects(
+    () =>
+      verifyMarAssets(
+        [linux],
+        () =>
+          Promise.resolve(
+            new Response(rejectedBody, {
+              status: 200,
+              headers: { "content-length": String(payload.length + 1) },
+            }),
+          ),
+      ),
+    "bound",
+  );
+  assertEquals(rejectedBodyCancelled, true);
+});
+
+Deno.test("MAR asset redirects stay on approved hosts without forwarding authorization", async () => {
+  const originalFetch = globalThis.fetch;
+  const calls: Array<{ url: string; headers: Record<string, string> }> = [];
+  Object.defineProperty(globalThis, "fetch", {
+    configurable: true,
+    writable: true,
+    value: (input: string | URL | Request, init?: RequestInit) => {
+      const url = String(input);
+      calls.push({
+        url,
+        headers: { ...(init?.headers as Record<string, string>) },
+      });
+      if (calls.length === 1) {
+        return Promise.resolve(
+          new Response(null, {
+            status: 302,
+            headers: {
+              location:
+                "https://release-assets.githubusercontent.com/controlled-fixture/download",
+            },
+          }),
+        );
+      }
+      return Promise.resolve(
+        chunkedResponse(productPayload("floorp-daylight-linux-full.mar"), 3),
+      );
+    },
+  });
+  try {
+    const reader = createGitHubReader(
+      "Floorp-Projects/Floorp",
+      "controlled-fake-token",
+    );
+    const response = await reader.stream!("releases/assets/7201");
+    assertEquals(response.status, 200);
+    await response.body?.cancel();
+    assertEquals(calls.length, 2);
+    assertEquals(
+      calls[0].headers.authorization,
+      "Bearer controlled-fake-token",
+    );
+    assertEquals(calls[1].headers.authorization, undefined);
+    assertEquals(
+      calls[1].url.startsWith("https://release-assets.githubusercontent.com/"),
+      true,
+    );
+  } finally {
+    Object.defineProperty(globalThis, "fetch", {
+      configurable: true,
+      writable: true,
+      value: originalFetch,
+    });
+  }
+
+  const redirectedCalls: string[] = [];
+  let redirectBodyCancelled = false;
+  Object.defineProperty(globalThis, "fetch", {
+    configurable: true,
+    writable: true,
+    value: (input: string | URL | Request) => {
+      redirectedCalls.push(String(input));
+      const body = new ReadableStream<Uint8Array>({
+        cancel() {
+          redirectBodyCancelled = true;
+        },
+      });
+      return Promise.resolve(
+        new Response(body, {
+          status: 302,
+          headers: { location: "https://untrusted.example.invalid/asset" },
+        }),
+      );
+    },
+  });
+  try {
+    const reader = createGitHubReader(
+      "Floorp-Projects/Floorp",
+      "controlled-fake-token",
+    );
+    await assertRejects(
+      () => reader.stream!("releases/assets/7201"),
+      "redirect target",
+    );
+    assertEquals(redirectedCalls.length, 1);
+    assertEquals(redirectBodyCancelled, true);
+  } finally {
+    Object.defineProperty(globalThis, "fetch", {
+      configurable: true,
+      writable: true,
+      value: originalFetch,
+    });
+  }
+});
+
+Deno.test("release inventory rejects duplicate immutable asset ids", async () => {
+  const input = candidateInput();
+  input.release = {
+    ...input.release,
+    assets: input.release.assets.map((assetRow) => ({
+      ...assetRow,
+      id: 7201,
+      url:
+        "https://api.github.com/repos/Floorp-Projects/Floorp/releases/assets/7201",
+    })),
+  };
+  await assertRejects(
+    () => validateCandidateBundle(input),
+    "duplicate release asset id",
+  );
+});
+
+Deno.test("release inventory binds exact asset API and browser URLs to the validated release", async () => {
+  for (
+    const [field, value] of [
+      [
+        "url",
+        "https://api.github.com/repos/Floorp-Projects/Floorp/releases/assets/1",
+      ],
+      [
+        "browser_download_url",
+        "https://github.com/Floorp-Projects/Floorp/releases/download/v12.21.7-daylight.2/floorp-daylight-mac-full.mar",
+      ],
+    ] as const
+  ) {
+    const input = candidateInput();
+    input.release = {
+      ...input.release,
+      assets: input.release.assets.map((assetRow) =>
+        assetRow.name === "floorp-daylight-linux-full.mar"
+          ? { ...assetRow, [field]: value }
+          : assetRow
+      ),
+    };
+    await assertRejects(
+      () => validateCandidateBundle(input),
+      "asset URL",
+    );
+  }
+});
+
+Deno.test("approved importer verifies three MAR streams before dispatch or schedule writes exactly once", async () => {
+  for (const eventName of ["workflow_dispatch", "schedule"]) {
+    const repo = await makeImportRepo();
+    try {
+      const feed = validateReleaseFeed(exactFeedBytes());
+      const desired = plannedFiles(feed);
+      const producer = controlledProducer();
+      const updates = controlledUpdates();
+      const publicControl = controlledPublicFetcher(desired);
+      const result = await importDaylight(
+        repo.work,
+        importDependencies(
+          eventName,
+          producer,
+          updates,
+          publicControl.fetcher,
+        ),
+      );
+      assertEquals(result.status, "updated");
+      assertEquals(result.updated, true);
+      assertEquals(result.deploy_needed, true);
+      assertEquals(producer.streamCalls.length, 3);
+      assertEquals(new Set(producer.streamCalls).size, 3);
+      assertEquals(
+        producer.streamCalls.sort(),
+        ["releases/assets/7201", "releases/assets/7202", "releases/assets/7203"]
+          .sort(),
+      );
+      for (const endpoint of DAYLIGHT_ENDPOINTS) {
+        assertEquals(
+          await Deno.readFile(`${repo.work}/${endpoint}`),
+          desired[endpoint],
+        );
+      }
+
+      producer.streamCalls.length = 0;
+      publicControl.calls.length = 0;
+      const second = await importDaylight(
+        repo.work,
+        importDependencies(
+          eventName,
+          producer,
+          updates,
+          publicControl.fetcher,
+        ),
+      );
+      assertEquals(second.status, "noop");
+      assertEquals(second.updated, false);
+      assertEquals(second.deploy_needed, false);
+      assertEquals(producer.streamCalls, []);
+    } finally {
+      await Deno.remove(repo.tmp, { recursive: true });
+    }
+  }
+});
+
+Deno.test("MAR mismatch fails closed before a first write or deployment decision", async () => {
+  const repo = await makeImportRepo();
+  try {
+    const feed = validateReleaseFeed(exactFeedBytes());
+    const desired = plannedFiles(feed);
+    const wrongLinux = new Uint8Array(
+      productPayload("floorp-daylight-linux-full.mar"),
+    );
+    wrongLinux[0] ^= 0xff;
+    const producer = controlledProducer({
+      payloadOverrides: { "floorp-daylight-linux-full.mar": wrongLinux },
+    });
+    const updates = controlledUpdates();
+    const publicControl = controlledPublicFetcher(desired);
+    const before = await git(repo.work, ["rev-parse", "HEAD"]);
+    await assertRejects(
+      () =>
+        importDaylight(
+          repo.work,
+          importDependencies(
+            "workflow_dispatch",
+            producer,
+            updates,
+            publicControl.fetcher,
+          ),
+        ),
+      "SHA-256",
+    );
+    assert(producer.streamCalls.length > 0);
+    assertEquals(
+      new Set(producer.streamCalls).size,
+      producer.streamCalls.length,
+    );
+    assertEquals(publicControl.calls, []);
+    assertEquals(await git(repo.work, ["rev-parse", "HEAD"]), before);
+    for (const endpoint of DAYLIGHT_ENDPOINTS) {
+      assertEquals(
+        await Deno.readFile(`${repo.work}/${endpoint}`),
+        bytes(EMPTY_OFFER_XML),
+      );
+    }
+  } finally {
+    await Deno.remove(repo.tmp, { recursive: true });
+  }
+});
+
+Deno.test("MAR verification precedes stale public recovery but is skipped after convergence", async () => {
+  const feed = validateReleaseFeed(exactFeedBytes());
+  const desired = plannedFiles(feed);
+  const repo = await makeImportRepo(desired);
+  try {
+    const producer = controlledProducer();
+    const updates = controlledUpdates();
+    const stalePublic = controlledPublicFetcher(desired, true);
+    const stale = await importDaylight(
+      repo.work,
+      importDependencies(
+        "schedule",
+        producer,
+        updates,
+        stalePublic.fetcher,
+      ),
+    );
+    assertEquals(stale.status, "noop");
+    assertEquals(stale.updated, false);
+    assertEquals(stale.deploy_needed, true);
+    assertEquals(producer.streamCalls.length, 3);
+    assertEquals(new Set(producer.streamCalls).size, 3);
+
+    producer.streamCalls.length = 0;
+    const currentPublic = controlledPublicFetcher(desired);
+    const current = await importDaylight(
+      repo.work,
+      importDependencies(
+        "schedule",
+        producer,
+        updates,
+        currentPublic.fetcher,
+      ),
+    );
+    assertEquals(current.status, "noop");
+    assertEquals(current.deploy_needed, false);
+    assertEquals(producer.streamCalls, []);
+  } finally {
+    await Deno.remove(repo.tmp, { recursive: true });
+  }
+});
+
+Deno.test("MAR mismatch during stale public recovery prevents a redeployment decision", async () => {
+  const feed = validateReleaseFeed(exactFeedBytes());
+  const desired = plannedFiles(feed);
+  const repo = await makeImportRepo(desired);
+  try {
+    const wrongMac = new Uint8Array(
+      productPayload("floorp-daylight-mac-full.mar"),
+    );
+    wrongMac[0] ^= 0xff;
+    const producer = controlledProducer({
+      payloadOverrides: { "floorp-daylight-mac-full.mar": wrongMac },
+    });
+    const updates = controlledUpdates();
+    const stalePublic = controlledPublicFetcher(desired, true);
+    const before = await git(repo.work, ["rev-parse", "HEAD"]);
+    await assertRejects(
+      () =>
+        importDaylight(
+          repo.work,
+          importDependencies(
+            "schedule",
+            producer,
+            updates,
+            stalePublic.fetcher,
+          ),
+        ),
+      "SHA-256",
+    );
+    assert(producer.streamCalls.length > 0);
+    assertEquals(await git(repo.work, ["rev-parse", "HEAD"]), before);
+  } finally {
+    await Deno.remove(repo.tmp, { recursive: true });
+  }
+});
+
+Deno.test("MAR downloads are skipped for holds active Stable unproven offers and expired first activation", async () => {
+  const repo = await makeImportRepo();
+  try {
+    const feed = validateReleaseFeed(exactFeedBytes());
+    const desired = plannedFiles(feed);
+    const publicControl = controlledPublicFetcher(desired);
+
+    const heldProducer = controlledProducer();
+    const heldUpdates = controlledUpdates();
+    const approvedEnv = controlledImportEnv("schedule");
+    const held = await importDaylight(repo.work, {
+      ...importDependencies(
+        "schedule",
+        heldProducer,
+        heldUpdates,
+        publicControl.fetcher,
+      ),
+      env: (name: string) =>
+        name === "DAYLIGHT_UPDATE_NATIVE_QUALIFICATION"
+          ? undefined
+          : approvedEnv(name),
+    });
+    assertEquals(held.status, "qualification-hold");
+    assertEquals(heldProducer.streamCalls, []);
+
+    const activeProducer = controlledProducer();
+    const activeUpdates = controlledUpdates({ active: true });
+    const stable = await importDaylight(
+      repo.work,
+      importDependencies(
+        "schedule",
+        activeProducer,
+        activeUpdates,
+        publicControl.fetcher,
+      ),
+    );
+    assertEquals(stable.status, "stable-priority");
+    assertEquals(activeProducer.streamCalls, []);
+
+    const unprovenProducer = controlledProducer({ proof: false });
+    const unprovenUpdates = controlledUpdates();
+    const unproven = await importDaylight(
+      repo.work,
+      importDependencies(
+        "schedule",
+        unprovenProducer,
+        unprovenUpdates,
+        publicControl.fetcher,
+      ),
+    );
+    assertEquals(unproven.status, "proof-unavailable");
+    assertEquals(unprovenProducer.streamCalls, []);
+
+    const expiredProducer = controlledProducer();
+    const expiredUpdates = controlledUpdates();
+    const expired = await importDaylight(repo.work, {
+      ...importDependencies(
+        "schedule",
+        expiredProducer,
+        expiredUpdates,
+        publicControl.fetcher,
+      ),
+      now: new Date("2026-12-20T07:00:00Z"),
+    });
+    assertEquals(expired.status, "recovery-window-expired");
+    assertEquals(expired.deploy_needed, false);
+    assertEquals(expiredProducer.streamCalls, []);
+  } finally {
+    await Deno.remove(repo.tmp, { recursive: true });
+  }
+});
+
+Deno.test("Stable activation around mutation prevents writes without unnecessary downloads", async () => {
+  for (
+    const [activateAfterQueries, expectedStreams] of [[5, 0], [10, 3]] as const
+  ) {
+    const repo = await makeImportRepo();
+    try {
+      const feed = validateReleaseFeed(exactFeedBytes());
+      const desired = plannedFiles(feed);
+      const producer = controlledProducer();
+      const updates = controlledUpdates({ activateAfterQueries });
+      const publicControl = controlledPublicFetcher(desired);
+      const before = await git(repo.work, ["rev-parse", "HEAD"]);
+      const result = await importDaylight(
+        repo.work,
+        importDependencies(
+          "workflow_dispatch",
+          producer,
+          updates,
+          publicControl.fetcher,
+        ),
+      );
+      assertEquals(result.status, "stable-priority");
+      assertEquals(result.updated, false);
+      assertEquals(result.deploy_needed, false);
+      assertEquals(producer.streamCalls.length, expectedStreams);
+      assertEquals(publicControl.calls, []);
+      assertEquals(await git(repo.work, ["rev-parse", "HEAD"]), before);
+      for (const endpoint of DAYLIGHT_ENDPOINTS) {
+        assertEquals(
+          await Deno.readFile(`${repo.work}/${endpoint}`),
+          bytes(EMPTY_OFFER_XML),
+        );
+      }
+    } finally {
+      await Deno.remove(repo.tmp, { recursive: true });
+    }
+  }
+});
+
 Deno.test("endpoint planning accepts the exact 51-byte empty feed, writes only four supported endpoints and is idempotent", () => {
   const feed = validateReleaseFeed(exactFeedBytes());
   const files = emptyFiles();
@@ -946,6 +1883,35 @@ Deno.test("endpoint planning rejects stale, conflicting, malformed and unsupport
     () => planEndpointWrites(feed, missingUnsupported),
     "Linux aarch64",
   );
+});
+
+Deno.test("endpoint planning accepts successive same-train and rollover offers exactly once", async () => {
+  const first = validateReleaseFeed(exactFeedBytes("12.21.7-daylight.2"));
+  const sameTrainNext = validateReleaseFeed(
+    exactFeedBytes("12.21.8-daylight.1"),
+  );
+  const rollover = validateReleaseFeed(
+    exactFeedBytes("12.22.0-daylight.1", BUILD_ID, "163.0b1"),
+  );
+  const files = plannedFiles(first);
+  assertEquals(planEndpointWrites(first, files), []);
+
+  for (const feed of [sameTrainNext, rollover]) {
+    const writes = planEndpointWrites(feed, files);
+    assertEquals(writes.length, DAYLIGHT_ENDPOINTS.length);
+    for (const write of writes) files[write.path] = write.bytes;
+    assertEquals(planEndpointWrites(feed, files), []);
+  }
+  await assertRejects(
+    () => planEndpointWrites(sameTrainNext, files),
+    "Stale",
+  );
+  const linux = new TextDecoder().decode(
+    files["browser/daylight/Linux/x86_64/update.xml"],
+  );
+  assert(linux.includes('appVersion2="12.22.0-daylight.1"'));
+  assert(linux.includes('appVersion="163.0b1"'));
+  assert(linux.includes('platformVersion="163.0b1"'));
 });
 
 Deno.test("git porcelain parser preserves leading statuses and rejects unsafe entries", async () => {
