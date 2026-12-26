@@ -15,6 +15,8 @@ export const UPDATES_REPOSITORY_ID = "576863343";
 export const PRODUCER_WORKFLOW_ID = 461347241;
 export const PRODUCER_WORKFLOW_PATH = ".github/workflows/daylight-deliver.yml";
 export const PUBLIC_BASE = "https://updates.floorp.app/";
+export const REQUIRED_NATIVE_QUALIFICATION =
+  "positive-version-to-version-cross-channel-negative-v1";
 
 export const PRODUCT_ASSETS = [
   "floorp-daylight-linux-x86_64.tar.xz",
@@ -1334,6 +1336,10 @@ export function daylightTriggerAllowed(input: TriggerInput): boolean {
     input.ref === "refs/heads/main" && input.runAttempt === 1;
 }
 
+export function nativeQualificationApproved(value: string): boolean {
+  return value === REQUIRED_NATIVE_QUALIFICATION;
+}
+
 export interface GitHubReader {
   json(path: string): Promise<unknown>;
   bytes(path: string): Promise<Uint8Array>;
@@ -1661,6 +1667,23 @@ export async function importDaylight(root: string): Promise<ImportResult> {
     fail(
       "Daylight import is limited to main schedule or workflow_dispatch wake-ups in Floorp-Updates",
     );
+  }
+  if (
+    !nativeQualificationApproved(
+      Deno.env.get("DAYLIGHT_UPDATE_NATIVE_QUALIFICATION") ?? "",
+    )
+  ) {
+    const currentSha = (await git(root, ["rev-parse", "HEAD"])).stdout;
+    return {
+      status: "qualification-hold",
+      offer: false,
+      tag: "",
+      updated: false,
+      deploy_needed: false,
+      deployment_sha: currentSha,
+      reason:
+        "native positive version-to-version and cross-channel negative qualification has not enabled Daylight update publication",
+    };
   }
   const token = Deno.env.get("GITHUB_TOKEN") ?? "";
   const producer = createGitHubReader("Floorp-Projects/Floorp", token);

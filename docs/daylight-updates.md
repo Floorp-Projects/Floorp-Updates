@@ -13,6 +13,34 @@ verified Floorp Daylight update offer into the four supported endpoints:
 than recreating it. Stable, legacy-version, notification and every other file
 are outside the importer's write set.
 
+## Native qualification hold
+
+Publication is held by default even when a valid Floorp release and proof
+artifact exist. The importer first requires the non-secret configuration
+variable `DAYLIGHT_UPDATE_NATIVE_QUALIFICATION` in the `daylight-update-import`
+environment to equal exactly:
+
+```text
+positive-version-to-version-cross-channel-negative-v1
+```
+
+A repository owner must set that variable only after the real installed-product
+qualification required for the first Daylight update enablement is complete:
+positive version-to-version application and restart on every supported ABI,
+including profile preservation, plus cross-channel negative coverage showing
+Stable, Starlight, corrupted and older offers are rejected without replacement
+or launch. The macOS coverage must include both universal-binary CPUs. Linux
+ARM64 remains unsupported and its endpoint remains empty.
+
+This variable is an operational approval switch, not evidence and not a secret.
+The producer proof artifact proves only the trusted release/proof lineage and
+exact feed bytes; local XML or fixture validation is not native product
+qualification. If the variable is missing or has any other value, both the
+hourly schedule and a manual no-input dispatch return a controlled
+`qualification-hold` no-op before release discovery or network access. After
+the one-time approval is set, both wake-ups use the same automatic importer
+path without another per-release switch.
+
 ## Wake-ups are not authority
 
 The workflow has two triggers:
@@ -164,9 +192,11 @@ protection:
 1. Confirm the dedicated `Floorp-Updates` GitHub Environment
    `daylight-update-import` exists, its deployment branch rule is limited to
    the `main` branch only, no tag pattern is enabled, and no environment
-   secrets are defined. Repository-wide protection of `Floorp-Updates` `main`
-   is not an importer prerequisite; normal Stable update pushes remain direct
-   pushes.
+   secrets are defined. Keep `DAYLIGHT_UPDATE_NATIVE_QUALIFICATION` unset until
+   the native positive and negative qualification above is complete, then set
+   it to the exact approval value in that environment. Repository-wide
+   protection of `Floorp-Updates` `main` is not an importer prerequisite;
+   normal Stable update pushes remain direct pushes.
 2. Confirm the existing Cloudflare Pages project and the two existing
    repository secrets `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID`
    remain configured for `upload-cfp.yml`.

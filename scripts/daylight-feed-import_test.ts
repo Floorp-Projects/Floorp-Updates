@@ -9,9 +9,11 @@ import {
   discoverDaylightOffer,
   EMPTY_OFFER_XML,
   type GitHubReader,
+  nativeQualificationApproved,
   planEndpointWrites,
   porcelainZPaths,
   PRODUCT_ASSETS,
+  REQUIRED_NATIVE_QUALIFICATION,
   selectNewestDaylightRelease,
   sha256,
   UNSUPPORTED_ENDPOINT,
@@ -108,6 +110,7 @@ function endpointXml(
   target: keyof typeof MAR_BY_TARGET,
   version = MACHINE_VERSION,
   buildId = BUILD_ID,
+  gecko = GECKO,
 ): string {
   const asset = MAR_BY_TARGET[target];
   const size = PRODUCT_INFO[asset as keyof typeof PRODUCT_INFO];
@@ -116,13 +119,17 @@ function endpointXml(
     `https://github.com/Floorp-Projects/Floorp/releases/download/v${version}/${asset}`;
   return `<?xml version="1.0" encoding="UTF-8"?>\n` +
     `<updates>\n` +
-    `  <update type="minor" displayVersion="${DISPLAY}" appVersion="${GECKO}" platformVersion="${GECKO}" buildID="${buildId}" appVersion2="${version}" buildID2="${BUILD_ID_2}" detailsURL="https://github.com/Floorp-Projects/Floorp/releases/tag/v${version}">\n` +
+    `  <update type="minor" displayVersion="${DISPLAY}" appVersion="${gecko}" platformVersion="${gecko}" buildID="${buildId}" appVersion2="${version}" buildID2="${BUILD_ID_2}" detailsURL="https://github.com/Floorp-Projects/Floorp/releases/tag/v${version}">\n` +
     `    <patch type="complete" URL="${url}" size="${size}" hashFunction="sha512" hashValue="${hash}"/>\n` +
     `  </update>\n` +
     `</updates>\n`;
 }
 
-function updateFeedFixture(version = MACHINE_VERSION, buildId = BUILD_ID) {
+function updateFeedFixture(
+  version = MACHINE_VERSION,
+  buildId = BUILD_ID,
+  gecko = GECKO,
+) {
   const endpoints = Object.fromEntries(
     [
       ["browser/daylight/Linux/x86_64/update.xml", "linux"],
@@ -134,6 +141,7 @@ function updateFeedFixture(version = MACHINE_VERSION, buildId = BUILD_ID) {
         target as keyof typeof MAR_BY_TARGET,
         version,
         buildId,
+        gecko,
       );
       return [path, {
         target,
@@ -152,7 +160,11 @@ function updateFeedFixture(version = MACHINE_VERSION, buildId = BUILD_ID) {
   };
 }
 
-function releaseFeedFixture(version = MACHINE_VERSION, buildId = BUILD_ID) {
+function releaseFeedFixture(
+  version = MACHINE_VERSION,
+  buildId = BUILD_ID,
+  gecko = GECKO,
+) {
   return {
     schema: "floorp-daylight-release-feed-v1",
     release: RELEASE_ID,
@@ -162,15 +174,16 @@ function releaseFeedFixture(version = MACHINE_VERSION, buildId = BUILD_ID) {
         [name, size],
       ) => [name, [size, productDigest(name)]]),
     ),
-    update_feed: updateFeedFixture(version, buildId),
+    update_feed: updateFeedFixture(version, buildId, gecko),
   };
 }
 
 function exactFeedBytes(
   version = MACHINE_VERSION,
   buildId = BUILD_ID,
+  gecko = GECKO,
 ): Uint8Array {
-  const canonical = canonicalJson(releaseFeedFixture(version, buildId));
+  const canonical = canonicalJson(releaseFeedFixture(version, buildId, gecko));
   assert(!canonical.endsWith("\n"));
   return bytes(canonical);
 }
@@ -303,6 +316,9 @@ Deno.test("workflow files encode no-input wake-up, exact reusable deploy and nam
     ".github/workflows/daylight-updates.yml",
   );
   const upload = Deno.readTextFileSync(".github/workflows/upload-cfp.yml");
+  const verify = Deno.readTextFileSync(
+    ".github/workflows/verify-daylight-updates.yml",
+  );
   assert(daylight.includes("workflow_dispatch: {}"));
   assert(daylight.includes("- cron: '43 * * * *'"));
   assert(daylight.includes("github.repository_id == '576863343'"));
@@ -315,6 +331,25 @@ Deno.test("workflow files encode no-input wake-up, exact reusable deploy and nam
   );
   assertEquals(daylight.split("ref: ${{ github.sha }}").length - 1, 2);
   assert(daylight.includes("--allow-write=.,${GITHUB_OUTPUT}"));
+  assertEquals(
+    daylight.split("DAYLIGHT_UPDATE_NATIVE_QUALIFICATION").length - 1,
+    3,
+  );
+  assert(
+    daylight.includes(
+      "DAYLIGHT_UPDATE_NATIVE_QUALIFICATION: ${{ vars.DAYLIGHT_UPDATE_NATIVE_QUALIFICATION }}",
+    ),
+  );
+  assert(
+    daylight.includes(
+      "deno test --allow-read --allow-write --allow-run=git,deno scripts/daylight-feed-import_test.ts",
+    ),
+  );
+  assert(
+    verify.includes(
+      "deno test --allow-read --allow-write --allow-run=git,deno scripts/daylight-feed-import_test.ts",
+    ),
+  );
   assert(
     daylight.includes(
       "    permissions:\n      contents: read\n    uses: ./.github/workflows/upload-cfp.yml",
@@ -386,6 +421,80 @@ Deno.test("workflow_dispatch and schedule are equivalent wake-ups with identical
       daylightTriggerAllowed({ ...base, eventName: "schedule", ...change }),
       false,
     );
+  }
+});
+
+Deno.test("native qualification activation requires the explicit v1 approval token", () => {
+  assertEquals(
+    nativeQualificationApproved(REQUIRED_NATIVE_QUALIFICATION),
+    true,
+  );
+  for (
+    const value of [
+      "",
+      "approved",
+      "positive-version-to-version-only",
+      "positive-version-to-version-cross-channel-negative-v2",
+    ]
+  ) {
+    assertEquals(nativeQualificationApproved(value), false);
+  }
+});
+
+Deno.test("missing native qualification holds schedule and manual wake-ups before network discovery", async () => {
+  for (const eventName of ["schedule", "workflow_dispatch"]) {
+    const tmp = await Deno.makeTempDir({
+      prefix: "daylight-qualification-hold-",
+    });
+    try {
+      await run(["git", "init", "--initial-branch=main", "repo"], tmp);
+      const repo = `${tmp}/repo`;
+      await git(repo, ["config", "user.name", "fixture"]);
+      await git(repo, ["config", "user.email", "fixture@example.invalid"]);
+      await Deno.writeTextFile(`${repo}/README.md`, "base\n");
+      await git(repo, ["add", "README.md"]);
+      await git(repo, ["commit", "-m", "base"]);
+      const head = await git(repo, ["rev-parse", "HEAD"]);
+      const outputPath = `${tmp}/github-output`;
+      const output = await new Deno.Command(Deno.execPath(), {
+        args: [
+          "run",
+          "--no-config",
+          "--allow-env=GITHUB_REPOSITORY_ID,GITHUB_EVENT_NAME,GITHUB_REF,GITHUB_RUN_ATTEMPT,GITHUB_OUTPUT,DAYLIGHT_UPDATE_NATIVE_QUALIFICATION",
+          `--allow-read=.,${Deno.cwd()}/scripts/daylight-feed-import.ts`,
+          `--allow-write=.,${outputPath}`,
+          "--allow-run=git",
+          `${Deno.cwd()}/scripts/daylight-feed-import.ts`,
+          "import",
+        ],
+        cwd: repo,
+        env: {
+          GITHUB_REPOSITORY_ID: "576863343",
+          GITHUB_EVENT_NAME: eventName,
+          GITHUB_REF: "refs/heads/main",
+          GITHUB_RUN_ATTEMPT: "1",
+          GITHUB_OUTPUT: outputPath,
+        },
+        stdout: "piped",
+        stderr: "piped",
+      }).output();
+      assertEquals(
+        new TextDecoder().decode(output.stderr),
+        "",
+        `unexpected stderr for ${eventName}`,
+      );
+      assertEquals(output.code, 0, `expected hold success for ${eventName}`);
+      const result = JSON.parse(new TextDecoder().decode(output.stdout));
+      assertEquals(result.status, "qualification-hold");
+      assertEquals(result.deploy_needed, false);
+      assertEquals(result.updated, false);
+      assertEquals(result.deployment_sha, head);
+      const emitted = await Deno.readTextFile(outputPath);
+      assert(emitted.includes("status=qualification-hold\n"));
+      assert(emitted.includes("deploy_needed=false\n"));
+    } finally {
+      await Deno.remove(tmp, { recursive: true });
+    }
   }
 });
 
@@ -946,6 +1055,35 @@ Deno.test("endpoint planning rejects stale, conflicting, malformed and unsupport
     () => planEndpointWrites(feed, missingUnsupported),
     "Linux aarch64",
   );
+});
+
+Deno.test("endpoint planning accepts successive same-train and rollover offers exactly once", async () => {
+  const first = validateReleaseFeed(exactFeedBytes("12.21.7-daylight.2"));
+  const sameTrainNext = validateReleaseFeed(
+    exactFeedBytes("12.21.8-daylight.1"),
+  );
+  const rollover = validateReleaseFeed(
+    exactFeedBytes("12.22.0-daylight.1", BUILD_ID, "163.0b1"),
+  );
+  const files = plannedFiles(first);
+  assertEquals(planEndpointWrites(first, files), []);
+
+  for (const feed of [sameTrainNext, rollover]) {
+    const writes = planEndpointWrites(feed, files);
+    assertEquals(writes.length, DAYLIGHT_ENDPOINTS.length);
+    for (const write of writes) files[write.path] = write.bytes;
+    assertEquals(planEndpointWrites(feed, files), []);
+  }
+  await assertRejects(
+    () => planEndpointWrites(sameTrainNext, files),
+    "Stale",
+  );
+  const linux = new TextDecoder().decode(
+    files["browser/daylight/Linux/x86_64/update.xml"],
+  );
+  assert(linux.includes('appVersion2="12.22.0-daylight.1"'));
+  assert(linux.includes('appVersion="163.0b1"'));
+  assert(linux.includes('platformVersion="163.0b1"'));
 });
 
 Deno.test("git porcelain parser preserves leading statuses and rejects unsafe entries", async () => {
