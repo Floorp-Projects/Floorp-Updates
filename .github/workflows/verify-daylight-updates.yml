@@ -6,6 +6,7 @@ on:
     paths:
       - 'scripts/daylight-feed-import.ts'
       - 'scripts/daylight-feed-import_test.ts'
+      - 'scripts/testdata/daylight-update-feed.json'
       - '.github/workflows/daylight-updates.yml'
       - '.github/workflows/upload-cfp.yml'
       - '.github/workflows/verify-daylight-updates.yml'
@@ -15,6 +16,7 @@ on:
     paths:
       - 'scripts/daylight-feed-import.ts'
       - 'scripts/daylight-feed-import_test.ts'
+      - 'scripts/testdata/daylight-update-feed.json'
       - '.github/workflows/daylight-updates.yml'
       - '.github/workflows/upload-cfp.yml'
       - '.github/workflows/verify-daylight-updates.yml'

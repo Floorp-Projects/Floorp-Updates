@@ -583,6 +583,15 @@ Deno.test("workflow files encode no-input wake-up, exact reusable deploy and nam
       "deno test --allow-read --allow-write --allow-run=git,deno scripts/daylight-feed-import_test.ts",
     ),
   );
+  assertEquals(
+    ["pull_request", "push"].map((trigger) =>
+      new RegExp(
+        `  ${trigger}:\\n(?:    branches: \\[main\\]\\n)?    paths:\\n(?:      - '[^']+'\\n)*      - 'scripts/testdata/daylight-update-feed\\.json'\\n`,
+      ).test(verify)
+    ),
+    [true, true],
+    "both pull_request and push path filters must include the update feed fixture",
+  );
   assert(
     daylight.includes(
       "    permissions:\n      contents: read\n    uses: ./.github/workflows/upload-cfp.yml",
